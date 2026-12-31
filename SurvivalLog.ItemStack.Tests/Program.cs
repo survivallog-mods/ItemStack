@@ -1,0 +1,386 @@
+using System;
+using SurvivalLog.ItemStack;
+
+namespace SurvivalLog.ItemStack.Tests;
+
+internal static class Program
+{
+    private static int _pass;
+    private static int _fail;
+
+    private static void Check(bool cond, string name)
+    {
+        if (cond)
+        {
+            _pass++;
+            Console.WriteLine("PASS " + name);
+            return;
+        }
+        _fail++;
+        Console.WriteLine("FAIL " + name);
+    }
+
+    private static void CheckEqual<T>(T actual, T expected, string name)
+    {
+        if (Equals(actual, expected))
+        {
+            _pass++;
+            Console.WriteLine("PASS " + name);
+            return;
+        }
+        _fail++;
+        Console.WriteLine($"FAIL {name} (expected={expected}, actual={actual})");
+    }
+
+    private static void CheckNear(float actual, float expected, float eps, string name)
+    {
+        if (!float.IsNaN(actual) && !float.IsInfinity(actual) && Math.Abs(actual - expected) <= eps)
+        {
+            _pass++;
+            Console.WriteLine("PASS " + name);
+            return;
+        }
+        _fail++;
+        Console.WriteLine($"FAIL {name} (expected={expected}±{eps}, actual={actual})");
+    }
+
+    private static int Main()
+    {
+        TestEligibilityAndCaps();
+        TestWeightCapOver4800();
+        TestShelfLifeCrossTimeScale();
+        TestWeightRatioEdges();
+        TestSplitPlanClampAndReject();
+
+        Console.WriteLine(_fail == 0
+            ? $"ALL GREEN ({_pass} passed)"
+            : $"FAILURES={_fail} ({_pass} passed)");
+        return _fail;
+    }
+
+    private static void TestEligibilityAndCaps()
+    {
+        var def = new StackSettings();
+        var disabled = new StackSettings(enabled: false);
+        var multiOn = new StackSettings(allowMultiUseMerge: true);
+        var perishOn = new StackSettings(allowPerishableStack: true);
+        var bothOn = new StackSettings(allowMultiUseMerge: true, allowPerishableStack: true);
+
+        // 永久排除品类：<= 0 及 {3, 4, 6, 7, 17, 18, 22}
+        foreach (int cat in new[] { -5, 0, 3, 4, 6, 7, 17, 18, 22 })
+        {
+            Check(StackEligibility.IsExcludedCategory(cat), $"ExcludedCategory_{cat}");
+            var spec = new ItemSpec(100, 1, cat, 100, 0, 1, 0);
+            CheckEqual(StackEligibility.Classify(spec, bothOn), StackMode.Excluded, $"Classify_ExcludedCategory_{cat}");
+        }
+
+        // 允许品类（含官方常规品类与第三方自定义品类）
+        foreach (int cat in new[] { 1, 2, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 23, 99 })
+        {
+            Check(!StackEligibility.IsExcludedCategory(cat), $"AllowedCategory_{cat}");
+        }
+
+        // 表级永久排除：Id<=0 / OrigStackLimit<=0 / UseTimes<0 / CutProductId>0
+        CheckEqual(StackEligibility.Classify(new ItemSpec(0, 1, 9, 100, 0, 1, 0), bothOn), StackMode.Excluded, "Classify_IdZero_Excluded");
+        CheckEqual(StackEligibility.Classify(new ItemSpec(10, 0, 9, 100, 0, 1, 0), bothOn), StackMode.Excluded, "Classify_OrigLimitZero_Excluded");
+        CheckEqual(StackEligibility.Classify(new ItemSpec(10, 1, 9, 100, 0, -1, 0), bothOn), StackMode.Excluded, "Classify_InfiniteUse_Excluded");
+        CheckEqual(StackEligibility.Classify(new ItemSpec(10, 1, 1, 500, 0, 4, 2001), bothOn), StackMode.Excluded, "Classify_CutProduct_Excluded");
+
+        // 总开关关闭
+        var material = new ItemSpec(101, 1, 9, 200, 0, 1, 0);
+        CheckEqual(StackEligibility.Classify(material, disabled), StackMode.Excluded, "Classify_Disabled_Excluded");
+        CheckEqual(StackEligibility.ComputeCountStackLimit(material, disabled), 1, "CountLimit_Disabled_KeepsOrig");
+
+        // 单次非易腐品（UseTimes == 0 或 1）默认进 CountStack
+        var singleUseZero = new ItemSpec(102, 1, 9, 200, 0, 0, 0);
+        CheckEqual(StackEligibility.Classify(material, def), StackMode.CountStack, "Classify_SingleNonPerishable_Use1");
+        CheckEqual(StackEligibility.Classify(singleUseZero, def), StackMode.CountStack, "Classify_SingleNonPerishable_Use0");
+        CheckEqual(StackEligibility.ComputeCountStackLimit(material, def), 99, "CountLimit_Default99");
+
+        // 不低于官方原上限
+        var highOrig = new ItemSpec(103, 150, 9, 10, 0, 1, 0);
+        CheckEqual(StackEligibility.ComputeCountStackLimit(highOrig, def), 150, "CountLimit_NeverBelowOrig");
+
+        // 单次易腐品受 AllowPerishableStack 门控
+        var singlePerish = new ItemSpec(104, 1, 1, 200, 72, 1, 0);
+        CheckEqual(StackEligibility.Classify(singlePerish, def), StackMode.Excluded, "Classify_SinglePerish_DefaultOff");
+        CheckEqual(StackEligibility.ComputeCountStackLimit(singlePerish, def), 1, "CountLimit_SinglePerish_DefaultOff_Orig");
+        CheckEqual(StackEligibility.Classify(singlePerish, perishOn), StackMode.CountStack, "Classify_SinglePerish_On");
+        CheckEqual(StackEligibility.ComputeCountStackLimit(singlePerish, perishOn), 99, "CountLimit_SinglePerish_On_99");
+
+        // 多次非易腐品：永不返回 CountStack，受 AllowMultiUseMerge 门控
+        var water = new ItemSpec(105, 1, 1, 500, 0, 4, 0);
+        CheckEqual(StackEligibility.Classify(water, def), StackMode.Excluded, "Classify_MultiUse_DefaultOff");
+        CheckEqual(StackEligibility.ComputeUseTimesMergeCap(water, def), 4, "UseTimesCap_DefaultOff_ReturnsUnitUses");
+        CheckEqual(StackEligibility.Classify(water, multiOn), StackMode.UseTimesMerge, "Classify_MultiUse_On");
+        CheckEqual(StackEligibility.ComputeCountStackLimit(water, multiOn), 1, "CountLimit_MultiUse_NeverRaised");
+        CheckEqual(StackEligibility.ComputeUseTimesMergeCap(water, multiOn), 396, "UseTimesCap_Default99x4");
+
+        // 多次易腐品：需同时开启 AllowMultiUseMerge 与 AllowPerishableStack
+        var milk = new ItemSpec(106, 1, 1, 500, 48, 4, 0);
+        CheckEqual(StackEligibility.Classify(milk, multiOn), StackMode.Excluded, "Classify_MultiPerish_PerishOff_Excluded");
+        CheckEqual(StackEligibility.Classify(milk, perishOn), StackMode.Excluded, "Classify_MultiPerish_MultiOff_Excluded");
+        CheckEqual(StackEligibility.Classify(milk, bothOn), StackMode.UseTimesMerge, "Classify_MultiPerish_BothOn_Merge");
+        CheckEqual(StackEligibility.ComputeUseTimesMergeCap(milk, bothOn), 396, "UseTimesCap_MultiPerish_BothOn");
+
+        // 极端大上限防 int 溢出
+        var hugeCap = new StackSettings(maxStackCount: int.MaxValue, removeWeightCap: true, allowMultiUseMerge: true);
+        CheckEqual(StackEligibility.ComputeUseTimesMergeCap(water, hugeCap), int.MaxValue, "UseTimesCap_NoIntOverflow");
+    }
+
+    private static void TestWeightCapOver4800()
+    {
+        var capOn = new StackSettings(maxStackCount: 99, removeWeightCap: false, allowMultiUseMerge: true);
+        var capOnSmallMax = new StackSettings(maxStackCount: 3, removeWeightCap: false, allowMultiUseMerge: true);
+
+        // 1000g 单次品限重 4800g -> 4
+        var mid = new ItemSpec(201, 1, 9, 1000, 0, 1, 0);
+        CheckEqual(StackEligibility.ComputeCountStackLimit(mid, capOn), 4, "WeightCap_1000g_Is4");
+
+        // 6000g 超过 4800g：4800/6000==0 时保底 Max(orig, 1)，绝不返回 0
+        var heavy = new ItemSpec(202, 1, 9, 6000, 0, 1, 0);
+        CheckEqual(StackEligibility.ComputeCountStackLimit(heavy, capOn), 1, "WeightCap_6000g_FloorsAt1");
+
+        // 6000g 但官方原上限为 3 -> 保持 3
+        var heavyOrig3 = new ItemSpec(203, 3, 9, 6000, 0, 1, 0);
+        CheckEqual(StackEligibility.ComputeCountStackLimit(heavyOrig3, capOn), 3, "WeightCap_6000g_Orig3_Preserved");
+
+        // 0g 物品不除零
+        var weightless = new ItemSpec(204, 1, 9, 0, 0, 1, 0);
+        CheckEqual(StackEligibility.ComputeCountStackLimit(weightless, capOn), 99, "WeightCap_ZeroWeight_NoDivZero");
+
+        // 多次品 4800g 限重：1000g/4次 -> floor(4800/1000*4) = 19
+        var multiMid = new ItemSpec(205, 1, 1, 1000, 0, 4, 0);
+        CheckEqual(StackEligibility.ComputeUseTimesMergeCap(multiMid, capOn), 19, "WeightCap_MultiUse_1000g_4Uses_Is19");
+
+        // 多次品超过 4800g：6000g/4次 -> floor(3.2)=3 -> 保底 unitUses=4
+        var multiHeavy = new ItemSpec(206, 1, 1, 6000, 0, 4, 0);
+        CheckEqual(StackEligibility.ComputeUseTimesMergeCap(multiHeavy, capOn), 4, "WeightCap_MultiUse_6000g_FloorsAtUnitUses");
+
+        // 多次品同时受 MaxStackCount*UseTimes 与 4800g 双重约束（取小）
+        var multiLight = new ItemSpec(207, 1, 1, 200, 0, 4, 0);
+        CheckEqual(StackEligibility.ComputeUseTimesMergeCap(multiLight, capOnSmallMax), 12, "WeightCap_MultiUse_CountCapWins");
+    }
+
+    private static void TestShelfLifeCrossTimeScale()
+    {
+        // BaseRemainingHours：常温与冰箱倍率换算
+        float remAmbient = ShelfLifeMath.BaseRemainingHours(100, 20, 0.5f, 1.0f, 110.0f);
+        CheckNear(remAmbient, 10.5f, 0.001f, "ShelfLife_BaseRem_Ambient");
+
+        float remFridge = ShelfLifeMath.BaseRemainingHours(100, 20, 0.25f, 2.0f, 110.0f);
+        CheckNear(remFridge, 20.5f, 0.001f, "ShelfLife_BaseRem_Fridge2x");
+
+        // TimeScale <= 0 安全降级为 1.0，不除零
+        float remZeroScale = ShelfLifeMath.BaseRemainingHours(100, 20, 0.5f, 0.0f, 110.0f);
+        CheckNear(remZeroScale, 10.5f, 0.001f, "ShelfLife_BaseRem_ZeroScaleSafe");
+
+        // Within1Day 阈值判定（在 TimeScale=1 基准小时下比较 <= 24h）
+        Check(ShelfLifeMath.CanMergePerishable(50.0f, 26.1f, PerishableLifeRule.Within1Day), "Within1Day_23_9h_Allowed");
+        Check(ShelfLifeMath.CanMergePerishable(50.0f, 26.0f, PerishableLifeRule.Within1Day), "Within1Day_24_0h_Allowed");
+        Check(!ShelfLifeMath.CanMergePerishable(50.0f, 25.9f, PerishableLifeRule.Within1Day), "Within1Day_24_1h_Rejected");
+        Check(ShelfLifeMath.CanMergePerishable(100.0f, 10.0f, PerishableLifeRule.WeightedAverage), "WeightedAverage_AnyGap_Allowed");
+        Check(ShelfLifeMath.CanMergePerishable(100.0f, 10.0f, PerishableLifeRule.Shortest), "Shortest_AnyGap_Allowed");
+        Check(ShelfLifeMath.CanMergePerishable(100.0f, 10.0f, PerishableLifeRule.Longest), "Longest_AnyGap_Allowed");
+
+        // 跨容器（冰箱 dst TimeScale=2.0 + 常温 src TimeScale=1.0）加权平均合并（权重 3:1）
+        // now=110.0f:
+        // dst: start=100, left=30, frac=0.0, scale=2.0 -> localRem=20h -> baseRem=40h
+        // src: start=105, left=25, frac=0.0, scale=1.0 -> localRem=20h -> baseRem=20h
+        // weighted avg = (3*40 + 1*20) / 4 = 35h -> back to fridge(2.0): targetRem = 17.5h -> absExpire = 127.5
+        var dstFridge = new ShelfLifeSample(100, 30, 0.0f, 2.0f, 72);
+        var srcAmbient = new ShelfLifeSample(105, 25, 0.0f, 1.0f, 48);
+        var mergedAvg = ShelfLifeMath.Merge(dstFridge, 3, srcAmbient, 1, 110.0f, PerishableLifeRule.WeightedAverage);
+        float conservedAvg = ShelfLifeMath.BaseRemainingHours(dstFridge.StartTime, mergedAvg.TimeLeft, mergedAvg.TimeLeftFrac, dstFridge.TimeScale, 110.0f);
+        CheckNear(conservedAvg, 35.0f, 0.001f, "Merge_CrossScale_WeightedAvg_Conserved");
+        Check(mergedAvg.TimeLeftFrac >= 0.0f && mergedAvg.TimeLeftFrac < 1.0f, "Merge_CrossScale_WeightedAvg_FracInRange");
+        CheckEqual(mergedAvg.TimeLeft, 27, "Merge_CrossScale_WeightedAvg_TimeLeft");
+        CheckNear(mergedAvg.TimeLeftFrac, 0.5f, 0.001f, "Merge_CrossScale_WeightedAvg_Frac");
+        CheckEqual(mergedAvg.OriginalTimeLeft, 66, "Merge_CrossScale_WeightedAvg_OrigLeft");
+
+        // Shortest：取小（20h 基准 -> 冰箱 10h -> absExpire=120 -> TimeLeft=20, Frac=0）
+        var mergedShort = ShelfLifeMath.Merge(dstFridge, 3, srcAmbient, 1, 110.0f, PerishableLifeRule.Shortest);
+        float conservedShort = ShelfLifeMath.BaseRemainingHours(dstFridge.StartTime, mergedShort.TimeLeft, mergedShort.TimeLeftFrac, dstFridge.TimeScale, 110.0f);
+        CheckNear(conservedShort, 20.0f, 0.001f, "Merge_CrossScale_Shortest_Conserved");
+        CheckEqual(mergedShort.OriginalTimeLeft, 48, "Merge_CrossScale_Shortest_OrigLeft");
+
+        // Longest：取大（40h 基准 -> 冰箱 20h -> absExpire=130 -> TimeLeft=30, Frac=0）
+        var mergedLong = ShelfLifeMath.Merge(dstFridge, 3, srcAmbient, 1, 110.0f, PerishableLifeRule.Longest);
+        float conservedLong = ShelfLifeMath.BaseRemainingHours(dstFridge.StartTime, mergedLong.TimeLeft, mergedLong.TimeLeftFrac, dstFridge.TimeScale, 110.0f);
+        CheckNear(conservedLong, 40.0f, 0.001f, "Merge_CrossScale_Longest_Conserved");
+        CheckEqual(mergedLong.OriginalTimeLeft, 72, "Merge_CrossScale_Longest_OrigLeft");
+
+        // Within1Day 合并策略同加权平均
+        var merged1Day = ShelfLifeMath.Merge(dstFridge, 3, srcAmbient, 1, 110.0f, PerishableLifeRule.Within1Day);
+        CheckEqual(merged1Day.TimeLeft, mergedAvg.TimeLeft, "Merge_Within1Day_MatchesWeightedAvg_TimeLeft");
+        CheckNear(merged1Day.TimeLeftFrac, mergedAvg.TimeLeftFrac, 0.001f, "Merge_Within1Day_MatchesWeightedAvg_Frac");
+
+        // 跨容器 Within1Day 必须先换算到 TimeScale=1 基准再比较（避免冰箱本地 20h 与常温 15.5h 误判为只差 4.5h）
+        float fridge40h = ShelfLifeMath.BaseRemainingHours(100, 30, 0.0f, 2.0f, 110.0f);
+        float ambient16_5h = ShelfLifeMath.BaseRemainingHours(100, 26, 0.5f, 1.0f, 110.0f);
+        float ambient15_5h = ShelfLifeMath.BaseRemainingHours(100, 25, 0.5f, 1.0f, 110.0f);
+        Check(ShelfLifeMath.CanMergePerishable(fridge40h, ambient16_5h, PerishableLifeRule.Within1Day), "Within1Day_CrossScale_23_5h_Allowed");
+        Check(!ShelfLifeMath.CanMergePerishable(fridge40h, ambient15_5h, PerishableLifeRule.Within1Day), "Within1Day_CrossScale_24_5h_Rejected");
+
+        // 浮点边界：frac 接近 1.0 舍入进位时必须保持 frac ∈ [0, 1) 且剩余小时守恒
+        var nearIntDst = new ShelfLifeSample(100, 10, 0.0f, 1.0f, 72);
+        var nearIntSrc = new ShelfLifeSample(100, 11, 0.0f, 1.0f, 72);
+        var mergedCarry = ShelfLifeMath.Merge(nearIntDst, 1, nearIntSrc, 100000000, 100.0f, PerishableLifeRule.WeightedAverage);
+        Check(mergedCarry.TimeLeftFrac >= 0.0f && mergedCarry.TimeLeftFrac < 1.0f, "Merge_FracCarryBoundary_InRange");
+        CheckEqual(mergedCarry.TimeLeft, 11, "Merge_FracCarryBoundary_CarriesToInt");
+
+        // 过期项（rem <= 0）与 TimeScale <= 0 与 OriginalTimeLeft 均 <= 0：安全不异常
+        var expiredZeroScale = new ShelfLifeSample(100, 5, 0.0f, 0.0f, 0);
+        var expiredNegScale = new ShelfLifeSample(100, 2, 0.5f, -1.5f, -1);
+        var mergedExp = ShelfLifeMath.Merge(expiredZeroScale, 0, expiredNegScale, -2, 110.0f, PerishableLifeRule.WeightedAverage);
+        float conservedExp = ShelfLifeMath.BaseRemainingHours(expiredZeroScale.StartTime, mergedExp.TimeLeft, mergedExp.TimeLeftFrac, 1.0f, 110.0f);
+        CheckNear(conservedExp, -6.25f, 0.001f, "Merge_ExpiredAndBadScale_Conserved");
+        Check(mergedExp.TimeLeftFrac >= 0.0f && mergedExp.TimeLeftFrac < 1.0f, "Merge_ExpiredAndBadScale_FracInRange");
+        CheckEqual(mergedExp.OriginalTimeLeft, 0, "Merge_BothOrigNonPositive_KeepsDst");
+    }
+
+    private static void TestWeightRatioEdges()
+    {
+        // instanceWeight > 0 优先并参与 WeightRatio
+        var stackable = new WeightItemSpec(99, 200, 1, 0, false);
+        CheckEqual(WeightMath.ComputeActualWeight(stackable, 10, 1, 350, 1.0f), 350, "Weight_InstanceWeight_Priority");
+        CheckEqual(WeightMath.ComputeActualWeight(stackable, 10, 1, 350, 0.5f), 175, "Weight_InstanceWeight_Scaled");
+        CheckEqual(WeightMath.ComputeActualWeight(stackable, 10, 1, 350, 0.0f), 0, "Weight_InstanceWeight_RatioZero");
+
+        // StackLimit > 1 按 itemCount * weight
+        CheckEqual(WeightMath.ComputeActualWeight(stackable, 10, 1, 0, 1.0f), 2000, "Weight_StackCount_Linear");
+        CheckEqual(WeightMath.ComputeActualWeight(stackable, 0, 1, 0, 1.0f), 200, "Weight_StackCount_ZeroClampsTo1");
+        CheckEqual(WeightMath.ComputeActualWeight(stackable, 10, 1, 0, 0.5f), 1000, "Weight_StackCount_HalfRatio");
+
+        // 存量堆叠在 StackLimit 被还原为 1 后（热关总开关或关闭易腐/限重开关）仍按 itemCount * weight 算重
+        var restoredLimit1 = new WeightItemSpec(1, 200, 1, 0, false);
+        CheckEqual(WeightMath.ComputeActualWeight(restoredLimit1, 50, 1, 0, 1.0f), 10000, "Weight_RestoredLimit1_Count50_Ratio1_Is50x");
+        CheckEqual(WeightMath.ComputeBaseWeight(restoredLimit1, 50, 1, 0), 10000, "Weight_RestoredLimit1_Count50_Base_Is50x");
+        CheckEqual(WeightMath.ComputeActualWeight(restoredLimit1, 50, 1, 0, 0.5f), 5000, "Weight_RestoredLimit1_Count50_HalfRatio");
+
+        // CutProductId > 0 按 useTimes 比例
+        var cuttable = new WeightItemSpec(1, 1000, 4, 9001, false);
+        CheckEqual(WeightMath.ComputeActualWeight(cuttable, 1, 2, 0, 1.0f), 500, "Weight_CutProduct_Half");
+        CheckEqual(WeightMath.ComputeActualWeight(cuttable, 1, 0, 0, 1.0f), 0, "Weight_CutProduct_ZeroUses");
+
+        // 多次品合并超额 useTimes > cfg.UseTimes 线性算重（修复原版封顶 1 份重）
+        var multiBottle = new WeightItemSpec(1, 500, 4, 0, false);
+        CheckEqual(WeightMath.ComputeActualWeight(multiBottle, 1, 8, 0, 1.0f), 1000, "Weight_MultiUse_Merged8Of4_Is2x");
+        CheckEqual(WeightMath.ComputeActualWeight(multiBottle, 1, 6, 0, 1.0f), 750, "Weight_MultiUse_Merged6Of4_Linear");
+        CheckEqual(WeightMath.ComputeActualWeight(multiBottle, 1, 8, 0, 0.5f), 500, "Weight_MultiUse_Merged8Of4_HalfRatio");
+
+        // 多次品未满 0 < useTimes < cfg.UseTimes && !KeepWeightOnUse：100g 阶梯最低 100g
+        CheckEqual(WeightMath.ComputeActualWeight(multiBottle, 1, 3, 0, 1.0f), 400, "Weight_MultiUse_3Of4_Step400");
+        CheckEqual(WeightMath.ComputeActualWeight(multiBottle, 1, 2, 0, 1.0f), 300, "Weight_MultiUse_2Of4_Step300");
+        CheckEqual(WeightMath.ComputeActualWeight(multiBottle, 1, 1, 0, 1.0f), 100, "Weight_MultiUse_1Of4_StepMin100");
+
+        // 喝半口绝不变重（weight=560, 99/100 阶梯取整会是 600，必须封顶 560）
+        var edgeCapBottle = new WeightItemSpec(1, 560, 100, 0, false);
+        CheckEqual(WeightMath.ComputeActualWeight(edgeCapBottle, 1, 99, 0, 1.0f), 560, "Weight_MultiUse_StepNeverExceedsFull");
+
+        // 小于 100g 的多次品按比例减重（绝不抬到 100g，最低 1g）
+        var tinyMulti = new WeightItemSpec(1, 40, 4, 0, false);
+        CheckEqual(WeightMath.ComputeActualWeight(tinyMulti, 1, 2, 0, 1.0f), 20, "Weight_TinyMultiUse_Proportional");
+        var ultraTinyMulti = new WeightItemSpec(1, 5, 10, 0, false);
+        CheckEqual(WeightMath.ComputeActualWeight(ultraTinyMulti, 1, 1, 0, 1.0f), 1, "Weight_UltraTinyMultiUse_FloorsAt1");
+
+        // KeepWeightOnUse == true 保持原重
+        var keepWeight = new WeightItemSpec(1, 500, 4, 0, true);
+        CheckEqual(WeightMath.ComputeActualWeight(keepWeight, 1, 1, 0, 1.0f), 500, "Weight_KeepWeightOnUse_StaysFull");
+
+        // WeightRatio 边界：0 严格返 0；极小正比例且 baseWeight > 0 保底 1g；原重 0 恒返 0
+        var lightItem = new WeightItemSpec(1, 10, 1, 0, false);
+        CheckEqual(WeightMath.ComputeActualWeight(lightItem, 1, 1, 0, 0.0f), 0, "WeightRatio_Zero_Returns0");
+        CheckEqual(WeightMath.ComputeActualWeight(lightItem, 1, 1, 0, 0.01f), 1, "WeightRatio_TinyPositive_FloorsAt1");
+        CheckEqual(WeightMath.ComputeActualWeight(multiBottle, 1, 4, 0, 0.01f), 5, "WeightRatio_0_01_On500g_Is5");
+
+        var zeroWeight = new WeightItemSpec(99, 0, 1, 0, false);
+        CheckEqual(WeightMath.ComputeActualWeight(zeroWeight, 50, 1, 0, 0.0f), 0, "WeightRatio_ZeroBase_Ratio0");
+        CheckEqual(WeightMath.ComputeActualWeight(zeroWeight, 50, 1, 0, 1.0f), 0, "WeightRatio_ZeroBase_Ratio1");
+        CheckEqual(WeightMath.ComputeActualWeight(zeroWeight, 50, 1, 0, 2.5f), 0, "WeightRatio_ZeroBase_Ratio2_5");
+    }
+
+    private static void TestSplitPlanClampAndReject()
+    {
+        // 数量拆分：正常拆 1 与拆 9
+        var p1 = SplitMath.TryPlan(itemCount: 10, useTimes: 1, cfgUseTimes: 1, allowMultiUseMerge: false, requestedQty: 1);
+        Check(p1.Valid, "Split_Count10_Req1_Valid");
+        Check(!p1.IsUseTimesSplit, "Split_Count10_Req1_NotUseTimes");
+        CheckEqual(p1.SplitQty, 1, "Split_Count10_Req1_Qty");
+        CheckEqual(p1.Remaining, 9, "Split_Count10_Req1_Rem");
+
+        var p9 = SplitMath.TryPlan(itemCount: 10, useTimes: 1, cfgUseTimes: 1, allowMultiUseMerge: false, requestedQty: 9);
+        Check(p9.Valid, "Split_Count10_Req9_Valid");
+        CheckEqual(p9.SplitQty, 9, "Split_Count10_Req9_Qty");
+        CheckEqual(p9.Remaining, 1, "Split_Count10_Req9_Rem");
+
+        // 数量拆分非法边界：单件不可拆、req<=0、req>=total（杜绝 ItemCount==0 僵尸）
+        Check(!SplitMath.TryPlan(1, 1, 1, false, 1).Valid, "Split_Count1_Req1_Rejected");
+        Check(!SplitMath.TryPlan(10, 1, 1, false, 0).Valid, "Split_Count10_Req0_Rejected");
+        Check(!SplitMath.TryPlan(10, 1, 1, false, -3).Valid, "Split_Count10_ReqNeg_Rejected");
+        Check(!SplitMath.TryPlan(10, 1, 1, false, 10).Valid, "Split_Count10_Req10_Rejected");
+        Check(!SplitMath.TryPlan(10, 1, 1, false, 15).Valid, "Split_Count10_Req15_Rejected");
+        Check(!SplitMath.TryPlan(0, 8, 4, true, 1).Valid, "Split_Count0_Rejected");
+
+        // 多次品拆次数：useTimes=8, cfgUseTimes=4, allowMultiUseMerge=true
+        var u1 = SplitMath.TryPlan(itemCount: 1, useTimes: 8, cfgUseTimes: 4, allowMultiUseMerge: true, requestedQty: 1);
+        Check(u1.Valid, "Split_Use8Of4_Req1_Valid");
+        Check(u1.IsUseTimesSplit, "Split_Use8Of4_Req1_IsUseTimes");
+        CheckEqual(u1.SplitQty, 1, "Split_Use8Of4_Req1_Qty");
+        CheckEqual(u1.Remaining, 7, "Split_Use8Of4_Req1_Rem");
+        CheckEqual(u1.NewMaxUseTimes, 4, "Split_Use8Of4_Req1_NewMax4");
+        CheckEqual(u1.SrcMaxUseTimes, 7, "Split_Use8Of4_Req1_SrcMax7");
+
+        var u4 = SplitMath.TryPlan(itemCount: 1, useTimes: 8, cfgUseTimes: 4, allowMultiUseMerge: true, requestedQty: 4);
+        Check(u4.Valid, "Split_Use8Of4_Req4_Valid");
+        Check(u4.IsUseTimesSplit, "Split_Use8Of4_Req4_IsUseTimes");
+        CheckEqual(u4.SplitQty, 4, "Split_Use8Of4_Req4_Qty");
+        CheckEqual(u4.Remaining, 4, "Split_Use8Of4_Req4_Rem");
+        CheckEqual(u4.NewMaxUseTimes, 4, "Split_Use8Of4_Req4_NewMax4");
+        CheckEqual(u4.SrcMaxUseTimes, 4, "Split_Use8Of4_Req4_SrcMax4");
+
+        var u5 = SplitMath.TryPlan(itemCount: 1, useTimes: 8, cfgUseTimes: 4, allowMultiUseMerge: true, requestedQty: 5);
+        Check(u5.Valid, "Split_Use8Of4_Req5_Valid");
+        Check(u5.IsUseTimesSplit, "Split_Use8Of4_Req5_IsUseTimes");
+        CheckEqual(u5.SplitQty, 5, "Split_Use8Of4_Req5_Qty");
+        CheckEqual(u5.Remaining, 3, "Split_Use8Of4_Req5_Rem");
+        CheckEqual(u5.NewMaxUseTimes, 5, "Split_Use8Of4_Req5_NewMax5");
+        CheckEqual(u5.SrcMaxUseTimes, 4, "Split_Use8Of4_Req5_SrcMax4");
+
+        // 多次品拆次数非法边界：开关关、仅剩 1 次、单次表项、无限次、越界（杜绝 UseTimes==0 僵尸）
+        Check(!SplitMath.TryPlan(1, 8, 4, false, 1).Valid, "Split_Use8Of4_Disabled_Rejected");
+        Check(!SplitMath.TryPlan(1, 1, 4, true, 1).Valid, "Split_Use1Of4_Rejected");
+        Check(!SplitMath.TryPlan(1, 8, 1, true, 1).Valid, "Split_Use8OfCfg1_Rejected");
+        Check(!SplitMath.TryPlan(1, -1, 4, true, 1).Valid, "Split_InfiniteUse_Rejected");
+        Check(!SplitMath.TryPlan(1, 8, 4, true, 0).Valid, "Split_Use8Of4_Req0_Rejected");
+        Check(!SplitMath.TryPlan(1, 8, 4, true, 8).Valid, "Split_Use8Of4_Req8_Rejected");
+        Check(!SplitMath.TryPlan(1, 8, 4, true, 12).Valid, "Split_Use8Of4_Req12_Rejected");
+
+        // 数量 > 1 时优先按数量拆（不走次数拆）
+        var both = SplitMath.TryPlan(itemCount: 3, useTimes: 4, cfgUseTimes: 4, allowMultiUseMerge: true, requestedQty: 1);
+        Check(both.Valid && !both.IsUseTimesSplit, "Split_CountPriorityOverUseTimes");
+        CheckEqual(both.Remaining, 2, "Split_CountPriority_Rem");
+
+        // 连续拆 1 闭环：数量 3 -> 2 -> 1 -> 拒绝；多次品 3 -> 2 -> 1 -> 拒绝
+        int curCount = 3;
+        for (int step = 1; step <= 2; step++)
+        {
+            var p = SplitMath.TryPlan(curCount, 1, 1, false, 1);
+            Check(p.Valid && !p.IsUseTimesSplit && p.SplitQty == 1, $"Split_LoopCount_Step{step}_Valid");
+            curCount = p.Remaining;
+        }
+        CheckEqual(curCount, 1, "Split_LoopCount_EndsAt1");
+        Check(!SplitMath.TryPlan(curCount, 1, 1, false, 1).Valid, "Split_LoopCount_At1_Rejected");
+
+        int curUses = 3;
+        for (int step = 1; step <= 2; step++)
+        {
+            var p = SplitMath.TryPlan(1, curUses, 4, true, 1);
+            Check(p.Valid && p.IsUseTimesSplit && p.SplitQty == 1 && p.NewMaxUseTimes == 4 && p.SrcMaxUseTimes == 4,
+                $"Split_LoopUse_Step{step}_Valid");
+            curUses = p.Remaining;
+        }
+        CheckEqual(curUses, 1, "Split_LoopUse_EndsAt1");
+        Check(!SplitMath.TryPlan(1, curUses, 4, true, 1).Valid, "Split_LoopUse_At1_Rejected");
+    }
+}

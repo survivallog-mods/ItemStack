@@ -1,0 +1,419 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using GameCore.HotUpdate;
+using GameCore.HotUpdate.Battle.Show;
+using GameCore.HotUpdate.ReduxUI;
+using Il2CppInterop.Runtime;
+using UnityEngine;
+
+namespace SurvivalLog.ItemStack;
+
+internal static class SplitUiBridge
+{
+    private static readonly string[] ScriptParts =
+    {
+        "SurvivalLog.ItemStack.itemstack.split.js",
+        "SurvivalLog.ItemStack.itemstack.split.modal.js"
+    };
+    private const int MaxCommandsPerFrame = 8;
+    private const float PollIntervalVisibleSec = 0.06f;
+    private const float PollIntervalHiddenSec = 1.0f;
+    private const float InjectCooldownSec = 1.0f;
+    private const float CallbackTimeoutSec = 1.5f;
+
+    private readonly record struct SplitCmd(string Op, long ItemId, int Qty, bool Active);
+    private readonly record struct PollPacket(int Seq, string Raw);
+
+    private static readonly Il2CppSystem.Type BackpackUiType = Il2CppType.From(typeof(WebUI_BackpackUI));
+    private static readonly ConcurrentQueue<PollPacket> _pollInbox = new();
+    private static readonly Queue<SplitCmd> _cmdQueue = new();
+    private static readonly HashSet<string> _warned = new();
+
+    private static string _bootstrap;
+    private static IntPtr _lastWebPtr;
+    private static bool _bootstrapTried, _live, _injectedLogged, _configPushed, _multiUseMapReady;
+    private static bool _modalFocusHeld, _wasBackpackVisible, _jsUiStateSeen;
+    private static int _jsUiState, _nextPollSeq, _modalFocusPollSeq;
+    private static int _cbInFlight, _inFlightPollSeq, _ackPending;
+    private static float _cbSentAt, _nextPollTime, _nextInjectTime;
+
+    private static volatile bool _configDirty = true;
+    private static Il2CppSystem.Action<string> _ackCb, _pollCb;
+
+    internal static void MarkConfigDirty() => _configDirty = true;
+
+    internal static void Tick()
+    {
+        try
+        {
+            var s = ItemStackConfig.Snapshot();
+            var layer = GetWebUILayer();
+            var web = GetWebView(layer);
+            bool isBackpackVisible = IsBackpackVisible();
+
+            CheckWebViewLifecycle(web, layer);
+            ConsumeAsyncSignals();
+            DrainPendingCommands(isBackpackVisible, s.Enabled, web, layer);
+            EnforceFocusWatchdog(isBackpackVisible, s.Enabled, web, layer);
+
+            if (web == null) { _wasBackpackVisible = isBackpackVisible; return; }
+
+            if (isBackpackVisible && !_wasBackpackVisible)
+            {
+                _jsUiStateSeen = false;
+                _nextPollTime = 0f;
+                if (!_multiUseMapReady) _configDirty = true;
+            }
+            _wasBackpackVisible = isBackpackVisible;
+
+            if (_live && (_configDirty || !_configPushed)) PushConfig(web, in s);
+            if (s.Enabled && isBackpackVisible && _live && !_modalFocusHeld && !IsGameTextInputActive(layer))
+                PollHotKeys(web, in s);
+
+            float now = Time.unscaledTime;
+            if (!CanStartCallback(now)) return;
+
+            if (_live && now >= _nextPollTime)
+            {
+                _nextPollTime = now + ((isBackpackVisible || _modalFocusHeld) ? PollIntervalVisibleSec : PollIntervalHiddenSec);
+                TryPoll(web, now);
+            }
+            else if (!_live && now >= _nextInjectTime)
+            {
+                _nextInjectTime = now + InjectCooldownSec;
+                TryInjectBootstrap(web, now);
+            }
+        }
+        catch (Exception e) { WarnOnce("tick", "Tick 异常：" + e.Message); }
+    }
+
+    private static bool CanStartCallback(float now)
+    {
+        if (Volatile.Read(ref _cbInFlight) == 0) return true;
+        if (now - _cbSentAt < CallbackTimeoutSec) return false;
+        Interlocked.Exchange(ref _cbInFlight, 0);
+        return true;
+    }
+
+    private static void CheckWebViewLifecycle(Vuplex.WebView.IWebView web, WebUILayer layer)
+    {
+        IntPtr ptr = web != null ? web.Pointer : IntPtr.Zero;
+        if (ptr == _lastWebPtr) return;
+
+        _lastWebPtr = ptr;
+        _live = _configPushed = _jsUiStateSeen = false;
+        _configDirty = true;
+        _jsUiState = 0;
+        _nextPollSeq++;
+        _nextInjectTime = _nextPollTime = 0f;
+        Interlocked.Exchange(ref _cbInFlight, 0);
+        if (_modalFocusHeld) SetModalFocus(false, layer, "WebView重建");
+    }
+
+    private static void ConsumeAsyncSignals()
+    {
+        if (Interlocked.Exchange(ref _ackPending, 0) > 0)
+        {
+            _live = true;
+            _configPushed = false;
+            _configDirty = true;
+            if (!_injectedLogged)
+            {
+                _injectedLogged = true;
+                ItemStackPlugin.Log?.LogInfo("[ItemStack] 背包拆分脚本已注入 WebView");
+                ItemStackTrace.Write("split script injected");
+            }
+        }
+
+        while (_pollInbox.TryDequeue(out var pkt)) HandlePollPacket(pkt);
+    }
+
+    private static void HandlePollPacket(PollPacket pkt)
+    {
+        string raw = UnquoteVuplexString(pkt.Raw);
+        int state = !string.IsNullOrEmpty(raw) ? (raw[0] == '2' ? 2 : (raw[0] == '1' ? 1 : 0)) : 0;
+        if (state == 0)
+        {
+            if (!_modalFocusHeld || pkt.Seq >= _modalFocusPollSeq) { _jsUiStateSeen = true; _jsUiState = 0; }
+            _live = _configPushed = false;
+            _configDirty = true;
+            return;
+        }
+
+        if (!_modalFocusHeld || pkt.Seq >= _modalFocusPollSeq) { _jsUiStateSeen = true; _jsUiState = state; }
+        if (raw.Length > 2 && raw[1] == ':') ParseRawBatch(raw.Substring(2));
+    }
+
+    private static void DrainPendingCommands(bool isBackpackVisible, bool enabled, Vuplex.WebView.IWebView web, WebUILayer layer)
+    {
+        int executed = 0;
+        while (executed < MaxCommandsPerFrame && _cmdQueue.Count > 0)
+        {
+            var cmd = _cmdQueue.Dequeue();
+            executed++;
+            if (cmd.Op == "focus")
+            {
+                if (cmd.Active && (!isBackpackVisible || !enabled))
+                {
+                    if (_modalFocusHeld) SetModalFocus(false, layer, "弹窗焦点被拒");
+                    Exec(web, "window.__ITEMSTACK__&&__ITEMSTACK__.closeModal()");
+                }
+                else SetModalFocus(cmd.Active, layer, null);
+            }
+            else if (cmd.Op == "split" && enabled)
+            {
+                SplitService.ExecuteSplit(cmd.ItemId, cmd.Qty);
+            }
+        }
+    }
+
+    private static void EnforceFocusWatchdog(bool isBackpackVisible, bool enabled, Vuplex.WebView.IWebView web, WebUILayer layer)
+    {
+        if (!_modalFocusHeld) return;
+        bool jsHidden = _jsUiStateSeen && _jsUiState != 2;
+        if (!enabled || !isBackpackVisible || web == null || !_live || jsHidden)
+        {
+            string reason = !enabled ? "开关关闭" : (!isBackpackVisible ? "背包关闭" : (jsHidden ? "JS不可见" : "WebView离线"));
+            SetModalFocus(false, layer, "看门狗强制归还(" + reason + ")");
+            Exec(web, "window.__ITEMSTACK__&&__ITEMSTACK__.closeModal()");
+            return;
+        }
+        try { if (layer != null && !layer.IsKeyboardEnabled) layer.SetKeyboardEnabled(true); } catch { }
+    }
+
+    private static void SetModalFocus(bool active, WebUILayer layer, string reason)
+    {
+        if (_modalFocusHeld == active) return;
+        _modalFocusHeld = active;
+        if (active) { _modalFocusPollSeq = _nextPollSeq + 1; _jsUiStateSeen = false; }
+
+        try { layer?.SetKeyboardEnabled(active); }
+        catch (Exception e) { WarnOnce("kb", "SetKeyboardEnabled 异常：" + e.Message); }
+        try { EventDispatcherTools.NotifyGlobal(EnumNotify_HotKey.HotKey_SetTextInputActive, active); }
+        catch (Exception e) { WarnOnce("hotkey", "HotKey_SetTextInputActive 异常：" + e.Message); }
+        try { EventDispatcherTools.NotifyGlobal(EnumNotify_Camera.SetKeyboardMoveBlock, active); }
+        catch (Exception e) { WarnOnce("cam", "SetKeyboardMoveBlock 异常：" + e.Message); }
+
+        if (!string.IsNullOrEmpty(reason)) ItemStackTrace.Write("[焦点守卫] " + reason);
+    }
+
+    private static void PollHotKeys(Vuplex.WebView.IWebView web, in StackSettings s)
+    {
+        KeyCode popupKey = ParseKeyboardKey(s.SplitPopupKey);
+        if (popupKey != KeyCode.None && Input.GetKeyDown(popupKey))
+        {
+            Exec(web, "window.__ITEMSTACK__&&__ITEMSTACK__.openModal()");
+            _nextPollTime = 0f;
+            return;
+        }
+        KeyCode oneKey = ParseKeyboardKey(s.SplitOneKey);
+        if (oneKey != KeyCode.None && Input.GetKeyDown(oneKey))
+        {
+            Exec(web, "window.__ITEMSTACK__&&__ITEMSTACK__.triggerSplitOne()");
+            _nextPollTime = 0f;
+        }
+    }
+
+    private static KeyCode ParseKeyboardKey(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)
+            || string.Equals(raw, "None", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(raw, "Mouse2", StringComparison.OrdinalIgnoreCase))
+            return KeyCode.None;
+        return Enum.TryParse<KeyCode>(raw, ignoreCase: true, out var kc) ? kc : KeyCode.None;
+    }
+
+    private static bool IsGameTextInputActive(WebUILayer layer)
+    {
+        try
+        {
+            var hkm = BaseSingleton<BattleShowWorld>.IsInstanceCreated ? BaseSingleton<BattleShowWorld>.Instance?._HotKeyManager : null;
+            if (hkm != null && (hkm._isTextInputActive || hkm._isInputDisabled)) return true;
+            if (layer != null && layer.IsKeyboardEnabled) return true;
+        }
+        catch { }
+        return false;
+    }
+
+    private static bool IsBackpackVisible()
+    {
+        try
+        {
+            if (StackMergeHelper.IsTradeUiActive() || !BaseSingleton<ReduxUISystem>.IsInstanceCreated) return false;
+            var rus = BaseSingleton<ReduxUISystem>.Instance;
+            if (rus == null || !rus.IsUIActive(BackpackUiType)) return false;
+            var st = rus.GetStateByUI(BackpackUiType)?.TryCast<State_Web_BackpackUI>();
+            return st == null || !st.IsClearedByClearUI;
+        }
+        catch { return false; }
+    }
+
+    private static void PushConfig(Vuplex.WebView.IWebView web, in StackSettings s)
+    {
+        var defaults = SplitService.BuildMultiUseDefaultsMap();
+        if (defaults.Count > 0) _multiUseMapReady = true;
+
+        bool splitOneMid = string.Equals(s.SplitOneKey, "Mouse2", StringComparison.OrdinalIgnoreCase);
+        bool splitPopupMid = string.Equals(s.SplitPopupKey, "Mouse2", StringComparison.OrdinalIgnoreCase);
+
+        var sb = new StringBuilder(256 + defaults.Count * 10);
+        sb.Append("{\"enabled\":").Append(s.Enabled ? "true" : "false")
+          .Append(",\"allowMultiUse\":").Append(s.AllowMultiUseMerge ? "true" : "false")
+          .Append(",\"splitOneIsMiddle\":").Append(splitOneMid ? "true" : "false")
+          .Append(",\"splitPopupIsMiddle\":").Append(splitPopupMid ? "true" : "false")
+          .Append(",\"multiUseDefaults\":{");
+        bool first = true;
+        foreach (var kv in defaults)
+        {
+            if (!first) sb.Append(',');
+            first = false;
+            sb.Append('"').Append(kv.Key).Append("\":").Append(kv.Value);
+        }
+        sb.Append("}}");
+
+        Exec(web, "window.__ITEMSTACK__&&__ITEMSTACK__.setConfig(" + sb + ")");
+        _configDirty = false;
+        _configPushed = true;
+    }
+
+    private static void TryPoll(Vuplex.WebView.IWebView web, float now)
+    {
+        _pollCb ??= Cb(OnPoll);
+        Volatile.Write(ref _inFlightPollSeq, ++_nextPollSeq);
+        _cbSentAt = now;
+        Interlocked.Exchange(ref _cbInFlight, 1);
+        try { web.ExecuteJavaScript("window.__ITEMSTACK__?__ITEMSTACK__.poll():\"0\"", _pollCb); }
+        catch (Exception e) { Interlocked.Exchange(ref _cbInFlight, 0); WarnOnce("poll", "轮询异常：" + e.Message); }
+    }
+
+    private static void TryInjectBootstrap(Vuplex.WebView.IWebView web, float now)
+    {
+        if (!_bootstrapTried) { _bootstrapTried = true; _bootstrap = ReadBootstrap(); }
+        if (string.IsNullOrEmpty(_bootstrap)) return;
+
+        _ackCb ??= Cb(OnAck);
+        _cbSentAt = now;
+        Interlocked.Exchange(ref _cbInFlight, 1);
+        try { web.ExecuteJavaScript("((window.__ITEMSTACK__&&window.__ITEMSTACK__._modal)||(" + _bootstrap + "),window.__ITEMSTACK__&&window.__ITEMSTACK__._modal?'IS_OK':'IS_BAD')", _ackCb); }
+        catch (Exception e) { Interlocked.Exchange(ref _cbInFlight, 0); WarnOnce("inject", "注入异常：" + e.Message); }
+    }
+
+    private static string ReadBootstrap()
+    {
+        try
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            var sb = new StringBuilder();
+            for (int i = 0; i < ScriptParts.Length; i++)
+            {
+                string part = ScriptParts[i];
+                using var stream = asm.GetManifestResourceStream(part);
+                if (stream == null) { WarnOnce("res", "内嵌资源缺失：" + part); return null; }
+                using var sr = new StreamReader(stream, Encoding.UTF8);
+                string text = sr.ReadToEnd().TrimEnd(';', ' ', '\r', '\n', '\t');
+                if (sb.Length > 0) sb.Append(',');
+                sb.Append(text);
+            }
+            return sb.ToString();
+        }
+        catch (Exception e) { WarnOnce("res", "内嵌资源读取失败：" + e.Message); return null; }
+    }
+
+    private static string UnquoteVuplexString(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string s = raw.Trim();
+        if (s.Length >= 2 && s[0] == '"' && s[^1] == '"')
+        {
+            try { return JsonSerializer.Deserialize<string>(s) ?? ""; }
+            catch { return s.Trim('"'); }
+        }
+        return s;
+    }
+
+    private static void ParseRawBatch(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json == "[]") return;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return;
+            foreach (var elem in doc.RootElement.EnumerateArray())
+            {
+                if (elem.ValueKind != JsonValueKind.Object) continue;
+                if (!elem.TryGetProperty("op", out var opProp) || opProp.ValueKind != JsonValueKind.String) continue;
+                string op = opProp.GetString();
+                if (op == "focus")
+                {
+                    bool active = elem.TryGetProperty("active", out var a) && a.ValueKind == JsonValueKind.True;
+                    _cmdQueue.Enqueue(new SplitCmd("focus", 0L, 0, active));
+                }
+                else if (op == "split")
+                {
+                    long itemId = ReadInt64(elem, "itemId");
+                    long qty = ReadInt64(elem, "qty");
+                    if (itemId > 0 && qty > 0 && qty <= int.MaxValue)
+                        _cmdQueue.Enqueue(new SplitCmd("split", itemId, (int)qty, false));
+                }
+            }
+        }
+        catch (Exception e) { WarnOnce("parse", "命令解析失败：" + e.Message); }
+    }
+
+    private static long ReadInt64(JsonElement elem, string name)
+    {
+        if (!elem.TryGetProperty(name, out var p)) return 0L;
+        if (p.ValueKind == JsonValueKind.Number && p.TryGetInt64(out long v)) return v;
+        if (p.ValueKind == JsonValueKind.String && long.TryParse(p.GetString(), out long s)) return s;
+        return 0L;
+    }
+
+    private static void OnAck(string r)
+    {
+        if ((r ?? "").Trim().Trim('"') == "IS_OK") Interlocked.Exchange(ref _ackPending, 1);
+        Interlocked.Exchange(ref _cbInFlight, 0);
+    }
+
+    private static void OnPoll(string r)
+    {
+        _pollInbox.Enqueue(new PollPacket(Volatile.Read(ref _inFlightPollSeq), r ?? "0"));
+        Interlocked.Exchange(ref _cbInFlight, 0);
+    }
+
+    private static Il2CppSystem.Action<string> Cb(Action<string> fn) =>
+        DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(fn);
+
+    private static void Exec(Vuplex.WebView.IWebView web, string js)
+    {
+        if (web == null) return;
+        try { web.ExecuteJavaScript(js, null); }
+        catch (Exception e) { WarnOnce("exec", "ExecuteJavaScript 异常：" + e.Message); }
+    }
+
+    private static WebUILayer GetWebUILayer()
+    {
+        try { return BaseSingleton<ReduxUISystem>.IsInstanceCreated ? BaseSingleton<ReduxUISystem>.Instance?.GetWebUILayer() : null; }
+        catch { return null; }
+    }
+
+    private static Vuplex.WebView.IWebView GetWebView(WebUILayer layer)
+    {
+        try { return layer?.canvasWebViewPrefab?.WebView; }
+        catch { return null; }
+    }
+
+    private static void WarnOnce(string key, string msg)
+    {
+        if (_warned.Add(key))
+        {
+            try { ItemStackPlugin.Log?.LogWarning("[ItemStack] SplitUiBridge " + msg); } catch { }
+            ItemStackTrace.Write("[警告] SplitUiBridge " + msg);
+        }
+    }
+}

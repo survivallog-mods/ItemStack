@@ -1,0 +1,91 @@
+{
+  "contractSpec": 1,
+  "verifiedGamekb": "",
+  "ignoreDrift": [
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.CollectBartendStock",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.CostBartendIngredients",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.OnCompressorStart",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.SettleCookingResult",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.SettleHotPotResult",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.TryFinishBrew",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_BackpackUI.Trigger_RA_Sort",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_Compressor.Trigger_RA_Sort",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_Cooking.Trigger_RA_SortBag",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_DroneHub.Trigger_RA_Sort",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_GreenhouseBuild.Trigger_RA_Sort",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_HusbandryUpgrade.Trigger_RA_Sort",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_Shredder.Trigger_RA_Sort",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_ToolTable.Trigger_RA_Sort"
+  ],
+  "hooks": [
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "StartBattle", "kind": "harmony", "sig": "(GameSaveData)", "why": "进档全表改写 StackLimit 并在 Postfix 同步全容器负重" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "AddItem", "kind": "harmony", "sig": "(long,int,int,int,int,Vector2Int,int,bool,float,float[],float[],int,int,bool,bool,bool,int,int,bool,int,Nullable<Vector2Int>,bool)", "why": "按最长重载挂 Prefix 兜底刷新晚注入物品 StackLimit" },
+    { "type": "GameCore.HotUpdate.ItemWeightRules", "member": "GetActualWeight", "kind": "harmony", "sig": "(Config_Item,int,int,int)", "ret": "int", "static": true, "why": "按堆叠重量折扣与多次品权重重算物品实际重量" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "UpdateOwnerBagWeight", "kind": "harmony", "sig": "(long,int,int,int)", "why": "重量变动后重算并同步容器负重缓存" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "RemoveItemFromOwnerCache", "kind": "harmony", "sig": "(long,long,bool)", "why": "移除物品后同步容器负重缓存" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "DetachItemFromOwnerCaches", "kind": "harmony", "sig": "(ItemData,long)", "why": "物品脱离容器缓存后同步原/现容器负重" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "TryAddItemToBag", "kind": "harmony", "sig": "(long,int,int,int,int,int,float,Func<int,int,int,int,bool>,int,float[],float[],int,int,bool,bool,bool,bool,int,int,bool)", "ret": "bool", "why": "入包前按规则合并至已有计数堆叠或多次品" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "FindStackableItem", "kind": "harmony", "sig": "(long,int,Func<ItemData,bool>,bool,bool,int,bool)", "ret": "ItemData", "why": "接管可堆叠查找并支持拆分期自动合堆抑制" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "TryQuickMoveItem", "kind": "harmony", "sig": "(long,long,long,bool,bool)", "ret": "bool", "why": "快捷转移优先按 mod 规则合入目标容器并同步负重" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ExecuteMoveBag", "kind": "harmony", "sig": "(long,long,int,bool,bool,IReadOnlyList<int>)", "ret": "bool", "why": "整包转移优先合入目标容器并同步负重" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "FindMergeTarget", "kind": "harmony", "sig": "(ItemData,long,out int)", "ret": "ItemData", "why": "接管多次品与易腐多次品合并目标解析" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "TryMergeIntoOwner", "kind": "harmony", "sig": "(long,long)", "ret": "bool", "why": "接管多次品跨容器合并与剩余负重夹取" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ExecuteSmartDrop", "kind": "harmony", "sig": "(SmartDropRequest)", "ret": "SmartDropResult", "why": "拖拽合并与向烹饪容器拖放时预拆单件" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ExecuteSwap", "kind": "harmony", "sig": "(long,long)", "ret": "SmartDropKind", "why": "落格交换同类物品时触发手动堆叠/多次品合并" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "MergeStacksForHub", "kind": "harmony", "sig": "(long)", "why": "容器汇总整理改走 mod 合并规则" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_BackpackUI", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "背包整理前预合并堆叠" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_Cooking", "member": "Trigger_RA_SortBag", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "烹饪背包整理前预合并堆叠" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_ToolTable", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "工作台整理前预合并堆叠" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_Compressor", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "压缩机整理前预合并堆叠" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_Shredder", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "粉碎机整理前预合并堆叠" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_DroneHub", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "无人机站整理前预合并堆叠" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_GreenhouseBuild", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "温室建造整理前预合并堆叠" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_HusbandryUpgrade", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "养殖升级整理前预合并堆叠" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "TryPreSplitForCooking", "kind": "harmony", "sig": "(long,long)", "ret": "long", "why": "烹饪入锅前将计数堆叠预拆单件" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "WouldSplitForCooking", "kind": "harmony", "sig": "(ItemData)", "ret": "bool", "static": true, "why": "将计数堆叠标记为需烹饪预拆" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "UndoSplit", "kind": "harmony", "sig": "(long,long)", "why": "烹饪取消时还原计数预拆回原堆" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "CookingQuickMoveCore", "kind": "harmony", "sig": "(long,long,long,bool)", "why": "烹饪快捷移入期间抑制自动合堆" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "SettleCookingResult", "kind": "harmony", "sig": "(int,Config_FurnitureCook)", "why": "烹饪结算前暂存多余堆叠并在 Finalizer 归还" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "SettleHotPotResult", "kind": "harmony", "sig": "(CookingComponent)", "why": "火锅结算前暂存多余堆叠并在 Finalizer 归还" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "CollectBartendStock", "kind": "harmony", "sig": "()", "why": "调酒库存计入计数堆叠额外件数" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "CostBartendIngredients", "kind": "harmony", "sig": "(List<int>)", "why": "调酒扣料支持堆叠与多份空瓶返还" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ConsumeUseTimesByConfigId", "kind": "harmony", "sig": "(long,int,int)", "ret": "int", "why": "按配置 ID 扣次时逐件扣减计数堆叠" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "OnCompressorStart", "kind": "harmony", "sig": "()", "ret": "bool", "why": "标记压缩机启动窗口保护堆叠逐件消耗" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ForceRemoveItem", "kind": "harmony", "sig": "(long)", "why": "压缩机窗口内按 1 件扣减而非整堆移除" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "TryFinishBrew", "kind": "harmony", "sig": "()", "why": "酿酒完成记录多瓶数量以补发空瓶" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ResolveConsumeReturnItems", "kind": "harmony", "sig": "(int,long,bool)", "why": "酿酒消耗返还物按实际瓶数补发" },
+    { "type": "GameCore.HotUpdate.StrangerTrade.TradeValueUses", "member": "Effective", "kind": "harmony", "sig": "(Config_Item,int,int,Nullable<float>)", "ret": "float", "static": true, "why": "多次品合并超原上限时按实际次数缩放交易价值" }
+  ],
+  "events": [
+    { "kind": "notify", "name": "EnumNotify_ItemBag.AddOrNotifyItem", "value": 3002, "why": "合并/拆分后推送单件物品 DTO 刷新" },
+    { "kind": "notify", "name": "EnumNotify_ItemBag.DelItem", "value": 3005, "why": "物品消耗删除通知" },
+    { "kind": "notify", "name": "EnumNotify_HotKey.HotKey_SetTextInputActive", "value": 23008, "why": "拆分弹窗输入焦点期间屏蔽游戏热键" },
+    { "kind": "notify", "name": "EnumNotify_Camera.SetKeyboardMoveBlock", "value": 20011, "why": "拆分弹窗输入焦点期间锁定相机键盘移动" },
+    { "kind": "redux", "name": "Ac_Item_RefreshAllBagViews", "why": "负重全量校准后刷新全部背包界面" },
+    { "kind": "redux", "name": "Ac_PopText_AddPopText", "why": "拆分无空位时弹出背包空间不足提示" },
+    { "kind": "redux", "name": "Ac_BackpackUI_Sort", "why": "识别双背包整理目标侧(Side A/B)" },
+    { "kind": "redux", "name": "Ac_Compressor_Sort", "why": "过滤压缩机非 0 索引容器整理" },
+    { "kind": "redux", "name": "Ac_Shredder_Sort", "why": "过滤粉碎机非 0 索引容器整理" },
+    { "kind": "redux", "name": "Ac_DroneHub_Sort", "why": "区分无人机站仓库与背包整理目标" }
+  ],
+  "tables": [
+    { "table": "Config_Item", "cols": ["ID","StackLimit","Category","weight","Life","UseTimes","CutProductId","KeepWeightOnUse","CanBrew"], "invariant": "按品类/保质/次数/切分规则改写 StackLimit 并参与负重、合并与酿酒空瓶计算" }
+  ],
+  "enums": [
+    { "type": "GameCore.HotUpdate.ItemCategory", "used": [3,4,6,7,17,18,22], "watchNew": true, "why": "排除书/电器/工具/宠物/机器人模块/剧情物/任务物品参与堆叠扩容" },
+    { "type": "GameCore.HotUpdate.SmartDropKind", "used": ["Reject","Merge"], "why": "ExecuteSmartDrop 与 ExecuteSwap 合并/拒绝返回态" }
+  ],
+  "webui": {
+    "pages": [
+      { "dir": "Root", "mode": "inject", "anchors": ["iframe-container"], "risk": "在 Root 注入 window.__ITEMSTACK__ 跨帧查找 BackpackUI/TradeUI iframe" },
+      { "dir": "BackpackUI", "mode": "inject", "anchors": ["#app",".grid-container",".item",".bag-panel","is-storage","unity-interactive"], "vueState": ["bagA","bagB","dragState.draggingId","tooltipState","sprayMode","wipeMode","renaming","tagPickerOpen"], "risk": "经 Vue setupState 识别悬停物品并在背包内挂载拆分弹窗与中键监听" }
+    ]
+  },
+  "chains": [
+    "ItemManager.StartBattle/AddItem -> StackTableManager -> Config_Item.StackLimit 改写与还原",
+    "ItemWeightRules.GetActualWeight + UpdateOwnerBagWeight/RemoveItemFromOwnerCache/DetachItemFromOwnerCaches -> WeightHooks 负重同步",
+    "TryAddItemToBag/FindStackableItem/TryQuickMoveItem/ExecuteMoveBag/ExecuteSmartDrop/ExecuteSwap/Trigger_RA_Sort* -> 合并与保质加权",
+    "ConsumerSafetyHooks(烹饪/火锅/调酒/压缩机/酿酒/交易) -> 保护堆叠不被整堆吞没并正确返还空瓶与定价",
+    "SplitUiBridge.Tick -> Root window.__ITEMSTACK__.poll() -> SetKeyboardEnabled + HotKey/Camera 通知 -> SplitService.ExecuteSplit"
+  ]
+}

@@ -1,0 +1,128 @@
+using System;
+using System.Threading;
+using BepInEx.Configuration;
+using LifeRule = SurvivalLog.ItemStack.PerishableLifeRule;
+
+namespace SurvivalLog.ItemStack;
+
+internal static class ItemStackConfig
+{
+    internal static ConfigEntry<bool> Enabled { get; private set; }
+    internal static ConfigEntry<int> MaxStackCount { get; private set; }
+    internal static ConfigEntry<bool> RemoveWeightCap { get; private set; }
+    internal static ConfigEntry<float> WeightRatio { get; private set; }
+    internal static ConfigEntry<bool> AllowMultiUseMerge { get; private set; }
+    internal static ConfigEntry<bool> AllowPerishableStack { get; private set; }
+    internal static ConfigEntry<string> PerishableLifeRule { get; private set; }
+    internal static ConfigEntry<string> SplitOneKey { get; private set; }
+    internal static ConfigEntry<string> SplitPopupKey { get; private set; }
+
+    private static string _warnedConflictKey;
+
+    internal static void Bind(ConfigFile config)
+    {
+        Enabled = config.Bind(
+            "General",
+            "Enabled",
+            true,
+            "物品堆叠总开关（关闭后立即还原配置表堆叠上限、恢复原版负重并停用合并与拆分）。");
+
+        MaxStackCount = config.Bind(
+            "Stack",
+            "MaxStackCount",
+            99,
+            new ConfigDescription(
+                "单堆最大数量上限（多次品开启时，合并后的等效次数上限按 MaxStackCount × 单件默认次数封顶）。",
+                new AcceptableValueRange<int>(1, 999)));
+
+        RemoveWeightCap = config.Bind(
+            "Stack",
+            "RemoveWeightCap",
+            true,
+            "取消单堆 4800g 限重（关闭后重物上限受 floor(4800 / 单件原重) 约束，不低于原版上限）。");
+
+        WeightRatio = config.Bind(
+            "Stack",
+            "WeightRatio",
+            1.0f,
+            new ConfigDescription(
+                "负重比例（1.0 = 原重，0.5 = 减半，0.0 = 零负重）。",
+                new AcceptableValueRange<float>(0f, 4f)));
+
+        AllowMultiUseMerge = config.Bind(
+            "Advanced",
+            "AllowMultiUseMerge",
+            false,
+            "允许合并多次使用物品（按使用次数累加并抬高 MaxUseTimes，不叠加件数）。");
+
+        AllowPerishableStack = config.Bind(
+            "Advanced",
+            "AllowPerishableStack",
+            false,
+            "允许合并有保质期的易腐品（关闭时易腐品保持官方原版规则）。");
+
+        PerishableLifeRule = config.Bind(
+            "Advanced",
+            "PerishableLifeRule",
+            "WeightedAverage",
+            new ConfigDescription(
+                "易腐品合并后的保质期计算策略。",
+                new AcceptableValueList<string>("WeightedAverage", "Shortest", "Longest", "Within1Day")));
+
+        SplitOneKey = config.Bind(
+            "Split",
+            "SplitOneKey",
+            "Mouse2",
+            new ConfigDescription(
+                "点一次拆 1 个/次的快捷键（与 SplitPopupKey 重复且非 None 时自动退让为 None）。",
+                new AcceptableValueList<string>("Mouse2", "J", "K", "U", "I", "O", "P", "Y", "None")));
+
+        SplitPopupKey = config.Bind(
+            "Split",
+            "SplitPopupKey",
+            "K",
+            new ConfigDescription(
+                "弹出拆分数量选择框的快捷键（与 SplitOneKey 冲突时弹窗优先）。",
+                new AcceptableValueList<string>("K", "Mouse2", "J", "U", "I", "O", "P", "Y", "None")));
+    }
+
+    internal static StackSettings Snapshot()
+    {
+        if (Enabled == null)
+            return new StackSettings();
+
+        var rawOne = SplitOneKey.Value;
+        var rawPopup = SplitPopupKey.Value;
+        if (StackSettings.IsKeyConflict(rawOne, rawPopup))
+        {
+            var prev = Interlocked.Exchange(ref _warnedConflictKey, rawPopup);
+            if (!string.Equals(prev, rawPopup, StringComparison.OrdinalIgnoreCase))
+            {
+                ItemStackPlugin.Log?.LogWarning(
+                    $"[ItemStack] 快捷键冲突：SplitOneKey 与 SplitPopupKey 均为 {rawPopup}，弹窗优先，SplitOneKey 已退让为 None");
+            }
+        }
+        else
+        {
+            Interlocked.Exchange(ref _warnedConflictKey, null);
+        }
+
+        return new StackSettings(
+            enabled: Enabled.Value,
+            maxStackCount: MaxStackCount.Value,
+            removeWeightCap: RemoveWeightCap.Value,
+            weightRatio: WeightRatio.Value,
+            allowMultiUseMerge: AllowMultiUseMerge.Value,
+            allowPerishableStack: AllowPerishableStack.Value,
+            perishableLifeRule: ParseLifeRule(PerishableLifeRule.Value),
+            splitOneKey: rawOne,
+            splitPopupKey: rawPopup);
+    }
+
+    private static LifeRule ParseLifeRule(string raw)
+    {
+        return Enum.TryParse<LifeRule>(raw, ignoreCase: true, out var parsed)
+            ? parsed
+            : LifeRule.WeightedAverage;
+    }
+}
