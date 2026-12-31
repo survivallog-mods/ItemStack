@@ -62,6 +62,7 @@ internal static class StackMergeOps
         StackMergeHelper.ApplyMergedShelfLife(dst, oldDstUses, in srcSample, xfer, cfg, nowHours, rule);
         int newDstUses = dst.UseTimes + xfer;
         dst.MaxUseTimes = Math.Max(Math.Max(cfg.UseTimes, dst.MaxUseTimes), newDstUses);
+        if (xfer >= src.UseTimes && !src.NoPackage) dst.NoPackage = false;
         im.SetUseTimes(dst, newDstUses);
         StackMergeHelper.NotifyItemUpdated(dst);
 

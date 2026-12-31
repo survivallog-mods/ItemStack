@@ -54,6 +54,7 @@
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ForceRemoveItem", "kind": "harmony", "sig": "(long)", "why": "压缩机窗口内按 1 件扣减而非整堆移除" },
     { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "TryFinishBrew", "kind": "harmony", "sig": "()", "why": "酿酒完成记录多瓶数量以补发空瓶" },
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ResolveConsumeReturnItems", "kind": "harmony", "sig": "(int,long,bool)", "why": "酿酒消耗返还物按实际瓶数补发" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "UseItem", "kind": "harmony", "sig": "(long,long,bool)", "why": "永久使用道具(UseTimes=-1)堆叠后使用期间维持原版不扣件分支" },
     { "type": "GameCore.HotUpdate.StrangerTrade.TradeValueUses", "member": "Effective", "kind": "harmony", "sig": "(Config_Item,int,int,Nullable<float>)", "ret": "float", "static": true, "why": "多次品合并超原上限时按实际次数缩放交易价值" }
   ],
   "events": [
@@ -72,7 +73,7 @@
     { "table": "Config_Item", "cols": ["ID","StackLimit","Category","weight","Life","UseTimes","CutProductId","KeepWeightOnUse","CanBrew"], "invariant": "按品类/保质/次数/切分规则改写 StackLimit 并参与负重、合并与酿酒空瓶计算" }
   ],
   "enums": [
-    { "type": "GameCore.HotUpdate.ItemCategory", "used": [3,4,6,7,17,18,22], "watchNew": true, "why": "排除书/电器/工具/宠物/机器人模块/剧情物/任务物品参与堆叠扩容" },
+    { "type": "GameCore.HotUpdate.ItemCategory", "used": [4,17], "watchNew": true, "why": "排除电器/卡带与机器人模块参与堆叠扩容（安装/插卡调用 ForceRemoveItem 整堆移除）" },
     { "type": "GameCore.HotUpdate.SmartDropKind", "used": ["Reject","Merge"], "why": "ExecuteSmartDrop 与 ExecuteSwap 合并/拒绝返回态" }
   ],
   "webui": {

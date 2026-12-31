@@ -47,7 +47,7 @@ public static class StackEligibility
         if (category <= 0) return true;
         return category switch
         {
-            3 or 4 or 6 or 7 or 17 or 18 or 22 => true,
+            4 or 17 => true,
             _ => false
         };
     }
@@ -59,7 +59,6 @@ public static class StackEligibility
         if (spec.Id <= 0
             || spec.OrigStackLimit <= 0
             || IsExcludedCategory(spec.Category)
-            || spec.UseTimes < 0
             || spec.CutProductId > 0)
         {
             return StackMode.Excluded;

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using GameCore.HotUpdate;
 using GameCore.HotUpdate.Battle.Logic;
 using GameCore.HotUpdate.ReduxUI;
-using GameCore.HotUpdate.StrangerTrade;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 
@@ -112,12 +111,11 @@ internal static class StackMergeHelper
         if (dst == null || cfg == null) return false;
         if (src.InstanceId != 0 && src.InstanceId == dst.InstanceId) return false;
         if (src.ItemConfigId != dst.ItemConfigId || dst.ItemConfigId != cfg.ID) return false;
-        if (src.IsInfiniteUse || dst.IsInfiniteUse) return false;
+        if (src.IsInfiniteUse != dst.IsInfiniteUse || (cfg.UseTimes > 1 && src.IsInfiniteUse)) return false;
         if (src.InstanceWeight != 0 || dst.InstanceWeight != 0) return false;
-        if (GiveAwayRules.IsTaskItem(cfg.ID)) return false;
         if (src.Locked || (!isManualDrag && dst.Locked)) return false;
         if (src.Polluted != dst.Polluted || src.Soaked != dst.Soaked || src.AnimalState != dst.AnimalState
-            || src.NoPackage != dst.NoPackage || src.InstanceBurnValue != dst.InstanceBurnValue)
+            || (cfg.UseTimes <= 1 && src.NoPackage != dst.NoPackage) || src.InstanceBurnValue != dst.InstanceBurnValue)
             return false;
         if (!ItemValueDisplayHelper.AreVdEqual(src.InstanceVD, dst.InstanceVD)) return false;
         if (!ItemValueDisplayHelper.AreVdEqual(src.InstanceEffectEnd, dst.InstanceEffectEnd)) return false;

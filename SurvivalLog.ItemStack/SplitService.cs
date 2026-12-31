@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using GameCore.HotUpdate;
 using GameCore.HotUpdate.Battle.Logic;
 using GameCore.HotUpdate.ReduxUI;
-using GameCore.HotUpdate.StrangerTrade;
 using UnityEngine;
 
 namespace SurvivalLog.ItemStack;
@@ -35,9 +34,6 @@ internal static class SplitService
             if (StackMergeHelper.IsProtectedContainer(im, ownerId))
                 return false;
 
-            if (src.IsInfiniteUse)
-                return false;
-
             var cfg = cm.Get_Config_Item(src.ItemConfigId);
             if (cfg == null)
                 return false;
@@ -51,7 +47,7 @@ internal static class SplitService
             if (!plan.Valid)
                 return false;
 
-            if (plan.IsUseTimesSplit && !IsUseTimesSplittable(cfg))
+            if (plan.IsUseTimesSplit && (src.IsInfiniteUse || !IsUseTimesSplittable(cfg)))
                 return false;
 
             if (!im.TryFindStackSplitPos(ownerId, cfg, out Vector2Int emptyPos))
@@ -91,7 +87,7 @@ internal static class SplitService
                     animalState: src.AnimalState,
                     soaked: src.Soaked,
                     originalTimeLeft: origLife,
-                    plannedLoadPos: default,
+                    plannedLoadPos: new Il2CppSystem.Nullable<Vector2Int>(),
                     ownStack: true);
             }
             finally
@@ -166,8 +162,7 @@ internal static class SplitService
         return cfg.ID > 0
             && cfg.UseTimes > 1
             && cfg.CutProductId <= 0
-            && !StackEligibility.IsExcludedCategory(cfg.Category)
-            && !GiveAwayRules.IsTaskItem(cfg.ID);
+            && !StackEligibility.IsExcludedCategory(cfg.Category);
     }
 
     private static void PopBagNoSpace()

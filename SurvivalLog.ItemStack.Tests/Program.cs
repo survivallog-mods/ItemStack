@@ -66,24 +66,29 @@ internal static class Program
         var perishOn = new StackSettings(allowPerishableStack: true);
         var bothOn = new StackSettings(allowMultiUseMerge: true, allowPerishableStack: true);
 
-        // 永久排除品类：<= 0 及 {3, 4, 6, 7, 17, 18, 22}
-        foreach (int cat in new[] { -5, 0, 3, 4, 6, 7, 17, 18, 22 })
+        // 永久排除品类：<= 0 及 {4 电器/卡带, 17 机器人模块}
+        foreach (int cat in new[] { -5, 0, 4, 17 })
         {
             Check(StackEligibility.IsExcludedCategory(cat), $"ExcludedCategory_{cat}");
             var spec = new ItemSpec(100, 1, cat, 100, 0, 1, 0);
             CheckEqual(StackEligibility.Classify(spec, bothOn), StackMode.Excluded, $"Classify_ExcludedCategory_{cat}");
         }
 
-        // 允许品类（含官方常规品类与第三方自定义品类）
-        foreach (int cat in new[] { 1, 2, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 23, 99 })
+        // 允许品类（含书籍、工具、宠物用品、剧情/任务品与第三方自定义品类）
+        foreach (int cat in new[] { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 99 })
         {
             Check(!StackEligibility.IsExcludedCategory(cat), $"AllowedCategory_{cat}");
         }
 
-        // 表级永久排除：Id<=0 / OrigStackLimit<=0 / UseTimes<0 / CutProductId>0
+        // 表级永久排除：Id<=0 / OrigStackLimit<=0 / CutProductId>0；UseTimes<0（如精致铁皮/不锈钢板/撬棍/陷阱/哑铃）允许 CountStack
         CheckEqual(StackEligibility.Classify(new ItemSpec(0, 1, 9, 100, 0, 1, 0), bothOn), StackMode.Excluded, "Classify_IdZero_Excluded");
         CheckEqual(StackEligibility.Classify(new ItemSpec(10, 0, 9, 100, 0, 1, 0), bothOn), StackMode.Excluded, "Classify_OrigLimitZero_Excluded");
-        CheckEqual(StackEligibility.Classify(new ItemSpec(10, 1, 9, 100, 0, -1, 0), bothOn), StackMode.Excluded, "Classify_InfiniteUse_Excluded");
+        CheckEqual(StackEligibility.Classify(new ItemSpec(20360, 1, 9, 500, -1, -1, 0), def), StackMode.CountStack, "Classify_UseNeg1Material_CountStack");
+        CheckEqual(StackEligibility.Classify(new ItemSpec(20330, 1, 6, 1000, -1, -1, 0), def), StackMode.CountStack, "Classify_ToolCrowbar_CountStack");
+        CheckEqual(StackEligibility.Classify(new ItemSpec(9089, 1, 22, 20, -1, 0, 0), def), StackMode.CountStack, "Classify_TaskKey_CountStack");
+        CheckEqual(StackEligibility.Classify(new ItemSpec(3011, 1, 3, 500, -1, 1, 0), def), StackMode.CountStack, "Classify_SingleUseBook_CountStack");
+        CheckEqual(StackEligibility.Classify(new ItemSpec(3001, 1, 3, 500, -1, 3, 0), def), StackMode.Excluded, "Classify_MultiUseBook_DefaultOff");
+        CheckEqual(StackEligibility.Classify(new ItemSpec(3001, 1, 3, 500, -1, 3, 0), multiOn), StackMode.UseTimesMerge, "Classify_MultiUseBook_MultiOn");
         CheckEqual(StackEligibility.Classify(new ItemSpec(10, 1, 1, 500, 0, 4, 2001), bothOn), StackMode.Excluded, "Classify_CutProduct_Excluded");
 
         // 总开关关闭
@@ -355,6 +360,11 @@ internal static class Program
         Check(!SplitMath.TryPlan(1, 8, 4, true, 0).Valid, "Split_Use8Of4_Req0_Rejected");
         Check(!SplitMath.TryPlan(1, 8, 4, true, 8).Valid, "Split_Use8Of4_Req8_Rejected");
         Check(!SplitMath.TryPlan(1, 8, 4, true, 12).Valid, "Split_Use8Of4_Req12_Rejected");
+
+        // UseTimes == -1 堆叠件支持按件数拆分；单件不可按次数拆分
+        var infCount = SplitMath.TryPlan(itemCount: 10, useTimes: -1, cfgUseTimes: -1, allowMultiUseMerge: false, requestedQty: 3);
+        Check(infCount.Valid && !infCount.IsUseTimesSplit && infCount.SplitQty == 3 && infCount.Remaining == 7, "Split_InfUseCountStack_Valid");
+        Check(!SplitMath.TryPlan(1, -1, -1, true, 1).Valid, "Split_InfUseSingle_Rejected");
 
         // 数量 > 1 时优先按数量拆（不走次数拆）
         var both = SplitMath.TryPlan(itemCount: 3, useTimes: 4, cfgUseTimes: 4, allowMultiUseMerge: true, requestedQty: 1);

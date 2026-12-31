@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using GameCore.HotUpdate;
 using GameCore.HotUpdate.Battle.Logic;
-using GameCore.HotUpdate.StrangerTrade;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 
@@ -100,13 +99,13 @@ internal static class StackMergeHooks
             var mode = StackEligibility.Classify(in spec, in s);
             if (mode == StackMode.Excluded) return true;
 
-            if (__17 != 0 || GiveAwayRules.IsTaskItem(cfg.ID))
+            if (__17 != 0)
             {
                 if (mode == StackMode.CountStack) { _skipVanillaFindStackDepth++; pushed = true; }
                 return true;
             }
 
-            int effectiveUses = __5 > 0 ? __5 : cfg.UseTimes;
+            int effectiveUses = __5 != 0 ? __5 : cfg.UseTimes;
             if (!StackMergeOps.TryComputeAddBudget(__0, cfg, __2, effectiveUses, __16, out int budgetCount, out bool hasBurden, out int remBurden))
                 return true;
 
@@ -227,6 +226,7 @@ internal static class StackMergeHooks
         long targetAbsorb = totalSpace >= incoming ? incoming : (totalSpace / unitUses) * unitUses;
         if (targetAbsorb <= 0) return false;
 
+        long packagesToTransfer = !srcProps.NoPackage ? (targetAbsorb / unitUses) : 0;
         long left = targetAbsorb, absorbed = 0;
         for (int i = 0; i < plan.Count && left > 0; i++)
         {
@@ -237,6 +237,11 @@ internal static class StackMergeHooks
             StackMergeHelper.ApplyMergedShelfLife(dst, Math.Max(1, dst.UseTimes), in srcSample, want, cfg, nowHours, s.PerishableLifeRule);
             int newUses = dst.UseTimes + want;
             dst.MaxUseTimes = Math.Max(Math.Max(cfg.UseTimes, dst.MaxUseTimes), newUses);
+            if (packagesToTransfer > 0 && dst.NoPackage)
+            {
+                dst.NoPackage = false;
+                packagesToTransfer--;
+            }
             im.SetUseTimes(dst, newUses);
             StackMergeHelper.NotifyItemUpdated(dst);
 
@@ -273,7 +278,7 @@ internal static class StackMergeHooks
             var spec = StackTableManager.ToSpec(cfg);
             if (StackEligibility.Classify(in spec, in s) != StackMode.CountStack) return true;
 
-            if (_skipVanillaFindStackDepth > 0 || cfg.Life > 0 || GiveAwayRules.IsTaskItem(cfg.ID))
+            if (_skipVanillaFindStackDepth > 0 || cfg.Life > 0)
             {
                 __result = null;
                 return false;
@@ -290,7 +295,7 @@ internal static class StackMergeHooks
             {
                 var dst = kv.Value;
                 if (dst == null || dst.ItemConfigId != __1 || dst.ItemCount <= 0 || dst.ItemCount >= cap) continue;
-                if (dst.Locked || dst.IsInfiniteUse || dst.InstanceWeight != 0) continue;
+                if (dst.Locked || dst.InstanceWeight != 0 || (dst.IsInfiniteUse && cfg.UseTimes >= 0)) continue;
                 if (dst.Polluted != __3 || dst.Soaked != __6 || dst.AnimalState != __5) continue;
                 if (__2 != null && !__2.Invoke(dst)) continue;
                 __result = dst;

@@ -31,8 +31,9 @@ internal static class ConsumerSafetyHooks
     [ThreadStatic] private static Stack<(IntPtr Ptr, (List<ItemSnap> Items, bool IsHotPot) Val)> _cookSettleFrames;
     [ThreadStatic] private static Stack<(IntPtr Ptr, long Val)> _compressorFrames;
     [ThreadStatic] private static Stack<(IntPtr Ptr, Queue<(int ConfigId, int Extra)> Val)> _brewFrames;
+    [ThreadStatic] private static Stack<(long ItemId, Config_Item Cfg, int PrevLimit)> _useItemFrames;
     [ThreadStatic] private static bool _inExtraBrewReturn;
-    private static bool _cookWarned, _bartendWarned, _compWarned, _brewWarned, _tradeWarned;
+    private static bool _cookWarned, _bartendWarned, _compWarned, _brewWarned, _tradeWarned, _useItemWarned;
 
     internal static void Install(Harmony harmony)
     {
@@ -56,10 +57,11 @@ internal static class ConsumerSafetyHooks
                 || !Patch(harmony, id, M(im, "ForceRemoveItem", typeof(long)), pre: nameof(ForceRemoveItemPrefix))
                 || !Patch(harmony, id, M(furn, "TryFinishBrew"), pre: nameof(TryFinishBrewPrefix), fin: nameof(TryFinishBrewFinalizer))
                 || !Patch(harmony, id, M(im, "ResolveConsumeReturnItems", typeof(int), typeof(long), typeof(bool)), post: nameof(ResolveConsumeReturnItemsPostfix))
+                || !Patch(harmony, id, M(im, "UseItem", typeof(long), typeof(long), typeof(bool)), pre: nameof(UseItemPrefix), fin: nameof(UseItemFinalizer))
                 || !Patch(harmony, id, AccessTools.GetDeclaredMethods(typeof(TradeValueUses)).FirstOrDefault(m => m.Name == "Effective" && m.GetParameters().Length == 4), post: nameof(TradeValueEffectivePostfix)))
                 return;
 
-            const string msg = "消费安全钩子已挂上：烹饪/火锅预拆与兜底、调酒库存/扣减、压缩机逐件消耗、酿酒返还空瓶、多次品交易定价";
+            const string msg = "消费安全钩子已挂上：烹饪/火锅预拆与兜底、调酒库存/扣减、压缩机逐件消耗、酿酒返还空瓶、永久道具防误扣、多次品交易定价";
             ItemStackPlugin.Log?.LogInfo("[ItemStack] " + msg);
             ItemStackTrace.Write(msg);
         }
@@ -90,7 +92,7 @@ internal static class ConsumerSafetyHooks
         StackMergeHelper.SuppressAutoStackForSplit = true;
         ItemData added;
         try { added = im.AddItem(s.OwnerId, s.ConfigId, s.Count, s.StartTime, s.TimeLeft, s.BagPos, s.UseTimes, skipBagPos,
-            s.TimeScale, s.Vd, s.EffectEnd, s.MaxUseTimes, s.Burn, s.Polluted, false, s.NoPackage, s.Weight, s.AnimalState, s.Soaked, s.OrigLife, default, ownStack: true); }
+            s.TimeScale, s.Vd, s.EffectEnd, s.MaxUseTimes, s.Burn, s.Polluted, false, s.NoPackage, s.Weight, s.AnimalState, s.Soaked, s.OrigLife, new Il2CppSystem.Nullable<Vector2Int>(), ownStack: true); }
         finally { StackMergeHelper.SuppressAutoStackForSplit = prev; }
         if (added != null) { added.TimeLeftFrac = s.TimeLeftFrac; added.OriginalTimeLeft = s.OrigLife; }
         return added;
@@ -428,6 +430,34 @@ internal static class ConsumerSafetyHooks
             finally { _inExtraBrewReturn = false; }
         }
         catch (Exception e) { WarnOnce(ref _brewWarned, "ResolveConsumeReturnItems", e); }
+    }
+
+    private static void UseItemPrefix(ItemManager __instance, long __1)
+    {
+        try
+        {
+            if (!ItemStackConfig.Snapshot().Enabled || __instance?.Cache == null) return;
+            if (!__instance.Cache.TryGetValue(__1, out var it) || it == null || !it.IsInfiniteUse) return;
+            var cfg = StackTableManager.Cm()?.Get_Config_Item(it.ItemConfigId);
+            if (cfg == null || cfg.StackLimit <= 1) return;
+            (_useItemFrames ??= new()).Push((__1, cfg, cfg.StackLimit));
+            cfg.StackLimit = 1;
+        }
+        catch (Exception e) { WarnOnce(ref _useItemWarned, "UseItemPrefix", e); }
+    }
+
+    private static Exception UseItemFinalizer(long __1, Exception __exception)
+    {
+        try
+        {
+            if (_useItemFrames != null && _useItemFrames.Count > 0 && _useItemFrames.Peek().ItemId == __1)
+            {
+                var f = _useItemFrames.Pop();
+                if (f.Cfg != null) f.Cfg.StackLimit = f.PrevLimit;
+            }
+        }
+        catch (Exception e) { WarnOnce(ref _useItemWarned, "UseItemFinalizer", e); }
+        return __exception;
     }
 
     private static void TradeValueEffectivePostfix(Config_Item __0, int __1, int __2, ref float __result)
