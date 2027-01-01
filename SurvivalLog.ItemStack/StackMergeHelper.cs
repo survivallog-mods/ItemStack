@@ -75,6 +75,20 @@ internal static class StackMergeHelper
         catch { return 0f; }
     }
 
+    internal static State_Web_TradeUI TryGetActiveTradeState()
+    {
+        try
+        {
+            if (!BaseSingleton<ReduxUISystem>.IsInstanceCreated) return null;
+            var rus = BaseSingleton<ReduxUISystem>.Instance;
+            if (rus == null || !rus.IsUIActive(TradeUiType)) return null;
+            var st = rus.GetStateByUI(TradeUiType)?.TryCast<State_Web_TradeUI>();
+            if (st != null && st.IsClearedByClearUI) return null;
+            return st;
+        }
+        catch { return null; }
+    }
+
     internal static bool IsTradeUiActive()
     {
         try
@@ -84,6 +98,18 @@ internal static class StackMergeHelper
             if (rus == null || !rus.IsUIActive(TradeUiType)) return false;
             var st = rus.GetStateByUI(TradeUiType)?.TryCast<State_Web_TradeUI>();
             return st == null || !st.IsClearedByClearUI;
+        }
+        catch { return false; }
+    }
+
+    internal static bool IsTradeUiReadyForSplit()
+    {
+        try
+        {
+            var st = TryGetActiveTradeState();
+            return st != null
+                && st.OwnerId != 0
+                && string.Equals(st.Phase?.Value, "trade", StringComparison.Ordinal);
         }
         catch { return false; }
     }
@@ -247,10 +273,40 @@ internal static class StackMergeHelper
         EventDispatcherTools.NotifyGlobal(EnumNotify_ItemBag.DelItem, itemId);
     }
 
-    internal static int ConsolidateOwner(ItemManager im, long ownerId, bool includeVanillaMultiUse = false)
+    internal static HashSet<long> CollectTradeGivenIds()
+    {
+        try
+        {
+            var st = TryGetActiveTradeState();
+            if (st == null || string.IsNullOrEmpty(st.GiveJson)) return null;
+            var give = Reducer_Web_TradeUI.ParseGive(st.GiveJson);
+            if (give == null || give.Count == 0) return null;
+            HashSet<long> ids = null;
+            for (int i = 0; i < give.Count; i++)
+            {
+                var entry = give[i];
+                if (entry != null && entry.id > 0)
+                    (ids ??= new HashSet<long>()).Add(entry.id);
+            }
+            return ids;
+        }
+        catch { return null; }
+    }
+
+    internal static int ConsolidateOwner(
+        ItemManager im, long ownerId, bool includeVanillaMultiUse = false, bool allowInTrade = false)
     {
         var s = ItemStackConfig.Snapshot();
-        if (!s.Enabled || IsProtectedContainer(im, ownerId)) return 0;
+        if (!s.Enabled) return 0;
+        if (allowInTrade)
+        {
+            if (IsProtectedOwner(im, ownerId)) return 0;
+            if (IsTradeUiActive() && !IsTradeUiReadyForSplit()) return 0;
+        }
+        else if (IsProtectedContainer(im, ownerId))
+        {
+            return 0;
+        }
 
         var items = StackMergeOps.SnapshotOwnerItems(im, ownerId);
         if (items.Count < 2) return 0;
@@ -258,11 +314,13 @@ internal static class StackMergeHelper
         var cm = StackTableManager.Cm();
         if (cm == null) return 0;
 
+        var excludedIds = allowInTrade && IsTradeUiActive() ? CollectTradeGivenIds() : null;
         var groups = new Dictionary<int, List<ItemData>>();
         for (int i = 0; i < items.Count; i++)
         {
             var it = items[i];
             if (it == null || it.Locked || it.ItemCount <= 0) continue;
+            if (excludedIds != null && excludedIds.Contains(it.InstanceId)) continue;
             if (!groups.TryGetValue(it.ItemConfigId, out var g)) groups[it.ItemConfigId] = g = new List<ItemData>();
             g.Add(it);
         }

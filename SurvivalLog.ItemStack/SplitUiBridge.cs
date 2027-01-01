@@ -67,14 +67,24 @@ internal static class SplitUiBridge
     private static float _cbSentAt, _nextPollTime, _nextInjectTime;
 
     private static volatile bool _configDirty = true;
+    private static volatile bool _pendingTradeRefresh;
     private static Il2CppSystem.Action<string> _ackCb, _pollCb;
 
     internal static void MarkConfigDirty() => _configDirty = true;
+    internal static void RequestTradeRefresh() => _pendingTradeRefresh = true;
 
     internal static void Tick()
     {
         try
         {
+            if (_pendingTradeRefresh)
+            {
+                _pendingTradeRefresh = false;
+                if (StackMergeHelper.IsTradeUiActive())
+                {
+                    try { Ac_TradeUI_RefreshBag.SendAction(); } catch { }
+                }
+            }
             var s = ItemStackConfig.Snapshot();
             var layer = GetWebUILayer();
             var web = GetWebView(layer);
@@ -274,7 +284,7 @@ internal static class SplitUiBridge
     {
         try
         {
-            if (StackMergeHelper.IsTradeUiActive() || !BaseSingleton<ReduxUISystem>.IsInstanceCreated) return false;
+            if (!BaseSingleton<ReduxUISystem>.IsInstanceCreated) return false;
             var rus = BaseSingleton<ReduxUISystem>.Instance;
             if (rus == null) return false;
             if (rus.IsUIActive(ShopUiType))
@@ -282,6 +292,8 @@ internal static class SplitUiBridge
                 var shopSt = rus.GetStateByUI(ShopUiType);
                 if (shopSt == null || !shopSt.IsClearedByClearUI) return false;
             }
+            if (StackMergeHelper.IsTradeUiActive())
+                return StackMergeHelper.IsTradeUiReadyForSplit();
             for (int i = 0; i < SplitUiTypes.Length; i++)
             {
                 var t = SplitUiTypes[i];

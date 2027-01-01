@@ -531,5 +531,14 @@ internal static class Program
         CheckEqual(ConsumerMath.ComputeWholeSlotExtraReturns(itemCount: 3, useTimes: 1, cfgUses: 1), 2, "Brew_CountStack3_Extra2");
         CheckEqual(ConsumerMath.ComputeWholeSlotExtraReturns(itemCount: 1, useTimes: 8, cfgUses: 4), 1, "Brew_Merged8Of4_Extra1");
         CheckEqual(ConsumerMath.ComputeWholeSlotExtraReturns(itemCount: 1, useTimes: 4, cfgUses: 4), 0, "Brew_Single4Of4_Extra0");
+
+        // 交易估值 MaxUseTimes 归一化：多次品合堆抬高 MaxUseTimes 时压回单件配置次数，避免原版按 useTimes/maxUseTimes 折价
+        CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: 10, useTimes: 200, maxUseTimes: 200), 10, "TradeMaxUses_Merged200Of10_NormalizedTo10");
+        CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: 10, useTimes: 5, maxUseTimes: 200), 10, "TradeMaxUses_MergedUsed5Of200_NormalizedTo10");
+        CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: 10, useTimes: 10, maxUseTimes: 10), 10, "TradeMaxUses_Unmerged10Of10_Kept10");
+        CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: 10, useTimes: 6, maxUseTimes: 0), 0, "TradeMaxUses_UnsetMax0_Kept0");
+        CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: 10, useTimes: 0, maxUseTimes: 200), 200, "TradeMaxUses_ZeroUseTimes_KeptOriginal");
+        CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: 1, useTimes: 1, maxUseTimes: 1), 1, "TradeMaxUses_SingleUseItem_Kept1");
+        CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: -1, useTimes: -1, maxUseTimes: 0), 0, "TradeMaxUses_InfiniteUse_Kept0");
     }
 }

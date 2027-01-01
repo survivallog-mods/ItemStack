@@ -7,7 +7,7 @@
     var SKIP_FRAMES = {
         CoreUI0: 1, CoreUI1: 1, MainUI: 1, Minimap: 1, MinimapFull: 1,
         ModManager: 1, ItemDetailPopup: 1, TipsPopup: 1, ConfirmDialog: 1,
-        PopText: 1, Trade: 1, TradeUI: 1, Shop: 1, ShopUI: 1,
+        PopText: 1, Shop: 1, ShopUI: 1,
         HusbandryManual: 1, Codex: 1, Aquarium: 1, ActionEcho: 1
     };
 
@@ -46,15 +46,14 @@
     }
 
     function isBlockedOverlayVisible() {
-        var ids = ['Trade', 'TradeUI', 'Shop', 'ShopUI'];
+        var ids = ['Shop', 'ShopUI'];
         for (var i = 0; i < ids.length; i++) {
             if (isFrameVisible(document.getElementById(ids[i]))) return true;
         }
         return false;
     }
 
-    function findBackpack() {
-        var frame = document.getElementById('Backpack') || document.getElementById('BackpackUI');
+    function readVueFrame(frame) {
         if (!isFrameVisible(frame)) return null;
         try {
             var doc = frame.contentDocument;
@@ -63,15 +62,34 @@
             var app = doc.getElementById('app');
             var comp = app && app._vnode && app._vnode.component;
             var su = comp && comp.setupState;
-            if (!su || !su.bagA) return null;
-            return { frame: frame, doc: doc, win: win, app: app, su: su, isBackpack: true };
+            if (!su) return null;
+            return { frame: frame, doc: doc, win: win, app: app, su: su };
         } catch (e) {
             return null;
         }
     }
 
+    function readTradePage(frame) {
+        var v = readVueFrame(frame);
+        if (!v || !v.su.bag || !v.su.drone || !v.su.foot) return null;
+        if (!refVal(v.su.ready) || v.su.foot.phase !== 'trade') return null;
+        v.isBackpack = false;
+        v.isTrade = true;
+        return v;
+    }
+
+    function findBackpack() {
+        var v = readVueFrame(document.getElementById('Backpack') || document.getElementById('BackpackUI'));
+        if (!v || !v.su.bagA) return null;
+        v.isBackpack = true;
+        v.isTrade = false;
+        return v;
+    }
+
     function findActivePage() {
         if (isBlockedOverlayVisible()) return null;
+        var tradeFrame = document.getElementById('Trade') || document.getElementById('TradeUI');
+        if (isFrameVisible(tradeFrame)) return readTradePage(tradeFrame);
         var bp = findBackpack();
         if (bp) return bp;
 
@@ -80,20 +98,11 @@
         var frames = host.querySelectorAll('iframe');
         for (var i = frames.length - 1; i >= 0; i--) {
             var frame = frames[i];
-            if (!frame || SKIP_FRAMES[frame.id] || !isFrameVisible(frame)) continue;
+            if (!frame || SKIP_FRAMES[frame.id] || frame.id === 'Trade' || frame.id === 'TradeUI' || !isFrameVisible(frame)) continue;
             try {
-                var doc = frame.contentDocument;
-                var win = frame.contentWindow;
-                if (!doc || !win || !doc.body) continue;
-                if (!doc.querySelector('.slot')) continue;
-                return {
-                    frame: frame,
-                    doc: doc,
-                    win: win,
-                    app: doc.getElementById('app') || doc.body,
-                    su: null,
-                    isBackpack: false
-                };
+                var doc = frame.contentDocument, win = frame.contentWindow;
+                if (!doc || !win || !doc.body || !doc.querySelector('.slot')) continue;
+                return { frame: frame, doc: doc, win: win, app: doc.getElementById('app') || doc.body, su: null, isBackpack: false, isTrade: false };
             } catch (e) { }
         }
         return null;
@@ -101,6 +110,11 @@
 
     function isBusy(p) {
         if (!p || isBlockedOverlayVisible()) return true;
+        if (p.isTrade) {
+            var tsu = p.su;
+            if (!tsu || !refVal(tsu.ready) || !tsu.foot || tsu.foot.phase !== 'trade') return true;
+            return !!(tsu.dragState && tsu.dragState.dragging);
+        }
         if (!p.isBackpack) return false;
         var su = p.su;
         if (!su) return true;
@@ -114,30 +128,73 @@
         if (!p || !el || !el.isConnected) return false;
         if (el.classList.contains('dragging') || el.classList.contains('drag-ghost')) return false;
         if (p.isBackpack) return !!el.closest('.grid-container');
+        if (p.isTrade) {
+            var gridEl = el.closest('.grid-container');
+            if (!gridEl) return false;
+            if (gridEl.id === 'tradeBagGrid') return !refVal(p.su.bag.isRack);
+            return !!gridEl.closest('.col.mid');
+        }
         var id = parseInt(el.id, 10);
         if (!(id > 0)) return false;
         var par = el.parentElement;
         return !!(par && par.querySelector('.slot'));
     }
 
-    function findLiveItemById(su, id) {
-        if (!su || !(id > 0)) return null;
-        var lists = [su.bagA && su.bagA.items, su.bagB && su.bagB.items];
+    function findInLists(lists, pred) {
         for (var li = 0; li < lists.length; li++) {
             var arr = lists[li];
             if (!Array.isArray(arr)) continue;
             for (var i = 0; i < arr.length; i++) {
-                if (arr[i] && arr[i].id === id) return arr[i];
+                if (arr[i] && pred(arr[i])) return arr[i];
             }
         }
         return null;
     }
 
+    function findLiveItemById(su, id) {
+        if (!su || !(id > 0)) return null;
+        return findInLists([su.bagA && su.bagA.items, su.bagB && su.bagB.items], function (it) { return it.id === id; });
+    }
+
+    function findLiveTradeItem(su, tsItem) {
+        if (!su || !tsItem || !(tsItem.id > 0) || tsItem.dimTip) return null;
+        return findInLists([(su.bag && !refVal(su.bag.isRack)) ? su.bag.items : null, su.drone && su.drone.items], function (it) { return it === tsItem; });
+    }
+
+    function matchGridItem(gridEl, items, itemEl, directChild) {
+        if (!gridEl || !Array.isArray(items) || !items.length) return null;
+        var leftPx = parseFloat(itemEl.style.left);
+        var topPx = parseFloat(itemEl.style.top);
+        var hasPos = !isNaN(leftPx) && !isNaN(topPx);
+        var col = hasPos ? Math.round((leftPx - PAD) / CELL) : -1;
+        var row = hasPos ? Math.round((topPx - PAD) / CELL) : -1;
+
+        var nodes = gridEl.querySelectorAll(directChild ? ':scope > .item' : '.item');
+        var idx = Array.prototype.indexOf.call(nodes, itemEl);
+        if (idx >= 0 && idx < items.length) {
+            var cand = items[idx];
+            if (cand && (!hasPos || (cand.x === col && cand.y === row))) return cand;
+        }
+        if (hasPos) {
+            for (var i = 0; i < items.length; i++) {
+                var it = items[i];
+                if (it && it.x === col && it.y === row) return it;
+            }
+        }
+        return (directChild && idx >= 0 && idx < items.length) ? items[idx] : null;
+    }
+
     function resolveItemFromEl(p, itemEl) {
-        if (!p || !p.isBackpack || !isBagItemEl(p, itemEl)) return null;
+        if (!p || !isBagItemEl(p, itemEl)) return null;
         var gridEl = itemEl.closest('.grid-container');
         if (!gridEl) return null;
-
+        if (p.isTrade) {
+            var tradeItems = (gridEl.id === 'tradeBagGrid')
+                ? (p.su.bag && p.su.bag.items)
+                : (p.su.drone && p.su.drone.items);
+            return matchGridItem(gridEl, tradeItems, itemEl, true);
+        }
+        if (!p.isBackpack) return null;
         var isB = false;
         if (itemEl.closest('.bag-panel.is-storage')) {
             isB = true;
@@ -145,60 +202,20 @@
             var grids = p.doc.querySelectorAll('.grid-container');
             if (grids.length > 1 && grids[1] === gridEl) isB = true;
         }
-
         var bag = isB ? p.su.bagB : p.su.bagA;
-        var items = bag && bag.items;
-        if (!Array.isArray(items) || !items.length) return null;
-
-        var leftPx = parseFloat(itemEl.style.left);
-        var topPx = parseFloat(itemEl.style.top);
-        var hasPos = !isNaN(leftPx) && !isNaN(topPx);
-        var col = hasPos ? Math.round((leftPx - PAD) / CELL) : -1;
-        var row = hasPos ? Math.round((topPx - PAD) / CELL) : -1;
-
-        var nodes = gridEl.querySelectorAll('.item');
-        var idx = Array.prototype.indexOf.call(nodes, itemEl);
-        if (idx >= 0 && idx < items.length) {
-            var cand = items[idx];
-            if (cand && (!hasPos || (cand.x === col && cand.y === row))) return cand;
-        }
-
-        if (hasPos) {
-            for (var i = 0; i < items.length; i++) {
-                var it = items[i];
-                if (it && it.x === col && it.y === row) return it;
-            }
-        }
-        return null;
+        return matchGridItem(gridEl, bag && bag.items, itemEl, false);
     }
 
     function getSplitInfo(item) {
         if (!item || !(item.id > 0)) return null;
-        var cnt = item.count | 0;
-        if (cnt > 1) {
-            return {
-                itemId: item.id,
-                cfgId: item.cfgId | 0,
-                name: item.name || '物品',
-                isUseTimes: false,
-                total: cnt,
-                unit: '个',
-                singleUses: 0
-            };
-        }
+        var cnt = (typeof item.count === 'number' ? item.count : item.ct) | 0;
+        var cfgId = (typeof item.cfgId === 'number' ? item.cfgId : item.cfg) | 0;
+        var name = item.name || item.n || '物品';
+        if (cnt > 1) return { itemId: item.id, cfgId: cfgId, name: name, isUseTimes: false, total: cnt, unit: '个', singleUses: 0 };
         var uses = item.useTimes | 0;
-        var defaults = cfg.multiUseDefaults;
-        var singleUses = (defaults && item.cfgId) ? (defaults[item.cfgId] | 0) : 0;
+        var singleUses = (cfg.multiUseDefaults && cfgId) ? (cfg.multiUseDefaults[cfgId] | 0) : 0;
         if (cfg.allowMultiUse && uses > 1 && singleUses > 1) {
-            return {
-                itemId: item.id,
-                cfgId: item.cfgId | 0,
-                name: item.name || '物品',
-                isUseTimes: true,
-                total: uses,
-                unit: '次',
-                singleUses: singleUses
-            };
+            return { itemId: item.id, cfgId: cfgId, name: name, isUseTimes: true, total: uses, unit: '次', singleUses: singleUses };
         }
         return null;
     }
@@ -229,10 +246,12 @@
 
     function resolveTarget(p, el) {
         if (!p || isBusy(p)) return null;
-        if (p.isBackpack) {
+        if (p.isBackpack || p.isTrade) {
             var item = el ? resolveItemFromEl(p, el) : null;
             if (!item && p.su.tooltipState && p.su.tooltipState.visible && p.su.tooltipState.item) {
-                item = findLiveItemById(p.su, p.su.tooltipState.item.id);
+                item = p.isTrade
+                    ? findLiveTradeItem(p.su, p.su.tooltipState.item)
+                    : findLiveItemById(p.su, p.su.tooltipState.item.id);
             }
             var info = getSplitInfo(item);
             return info ? { itemId: info.itemId, info: info } : null;
@@ -242,6 +261,19 @@
 
     function getHoveredTarget(p) {
         if (!p || isBusy(p)) return null;
+        if (p.isTrade) {
+            if (hoverEl && hoverEl.isConnected) {
+                var trHover = resolveTarget(p, hoverEl);
+                if (trHover) return trHover;
+            }
+            var trTs = p.su.tooltipState;
+            if (trTs && trTs.visible && trTs.item) {
+                var trLive = findLiveTradeItem(p.su, trTs.item);
+                var trInfo = getSplitInfo(trLive);
+                if (trInfo) return { itemId: trInfo.itemId, info: trInfo };
+            }
+            return null;
+        }
         if (p.isBackpack) {
             var ts = p.su.tooltipState;
             if (ts && ts.visible && ts.item && ts.item.id > 0) {

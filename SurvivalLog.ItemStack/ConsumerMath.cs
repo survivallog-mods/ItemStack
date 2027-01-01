@@ -48,4 +48,11 @@ public static class ConsumerMath
         if (itemCount != 1 || cfgUses <= 1 || useTimes <= cfgUses) return 0;
         return Math.Max(0, CeilDiv(useTimes, cfgUses) - 1);
     }
+
+    public static int NormalizeTradeMaxUseTimes(int cfgUses, int useTimes, int maxUseTimes)
+    {
+        if (cfgUses > 1 && useTimes > 0 && maxUseTimes > cfgUses)
+            return cfgUses;
+        return maxUseTimes;
+    }
 }

@@ -4,7 +4,6 @@ using System.Linq;
 using System.Reflection;
 using GameCore.HotUpdate;
 using GameCore.HotUpdate.Battle.Logic;
-using GameCore.HotUpdate.StrangerTrade;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
@@ -34,7 +33,7 @@ internal static class ConsumerSafetyHooks
     [ThreadStatic] private static (int ConfigId, int Extra) _ratCagePendingReturn;
     [ThreadStatic] private static Stack<(long ItemId, Config_Item Cfg, int PrevLimit)> _useItemFrames;
     [ThreadStatic] private static bool _inExtraReturn;
-    private static bool _cookWarned, _bartendWarned, _brewWarned, _ratWarned, _tradeWarned, _useItemWarned;
+    private static bool _cookWarned, _bartendWarned, _brewWarned, _ratWarned, _useItemWarned;
 
     internal static void Install(Harmony harmony)
     {
@@ -59,7 +58,7 @@ internal static class ConsumerSafetyHooks
                 || !Patch(harmony, id, M(furn, "AcquireRatCageFoodHead"), post: nameof(AcquireRatCageFoodHeadPostfix))
                 || !Patch(harmony, id, M(im, "ResolveConsumeReturnItems", typeof(int), typeof(long), typeof(bool)), post: nameof(ResolveConsumeReturnItemsPostfix))
                 || !Patch(harmony, id, M(im, "UseItem", typeof(long), typeof(long), typeof(bool)), pre: nameof(UseItemPrefix), fin: nameof(UseItemFinalizer))
-                || !Patch(harmony, id, AccessTools.GetDeclaredMethods(typeof(TradeValueUses)).FirstOrDefault(m => m.Name == "Effective" && m.GetParameters().Length == 4), post: nameof(TradeValueEffectivePostfix)))
+                || !TradeValueNativeHook.Install())
                 return;
 
             const string msg = "消费安全钩子已挂上：烹饪/火锅预拆与兜底、调酒库存/扣减、酿酒与鼠笼返还空瓶、永久道具防误扣、多次品交易定价";
@@ -471,16 +470,6 @@ internal static class ConsumerSafetyHooks
         }
         catch (Exception e) { WarnOnce(ref _useItemWarned, "UseItemFinalizer", e); }
         return __exception;
-    }
-
-    private static void TradeValueEffectivePostfix(Config_Item __0, int __1, int __2, ref float __result)
-    {
-        try
-        {
-            if (__0 != null && __0.UseTimes > 1 && __1 > 0 && (__1 > __0.UseTimes || __2 > __0.UseTimes) && ItemStackConfig.Snapshot().Enabled)
-                __result = TradeValueUses.IsWholeItemValue(__0) ? (float)__1 / __0.UseTimes : __1;
-        }
-        catch (Exception e) { WarnOnce(ref _tradeWarned, "TradeValueUses.Effective", e); }
     }
 
     private static void WarnOnce(ref bool warned, string stage, Exception e)

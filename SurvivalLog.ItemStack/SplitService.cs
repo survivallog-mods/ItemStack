@@ -32,7 +32,7 @@ internal static class SplitService
                 return false;
 
             long ownerId = src.OwnerId;
-            if (StackMergeHelper.IsProtectedContainer(im, ownerId) || ItemManager.IsLockedBagOwner(ownerId))
+            if (IsSplitBlockedContainer(im, ownerId))
                 return false;
 
             var cfg = cm.Get_Config_Item(src.ItemConfigId);
@@ -50,6 +50,12 @@ internal static class SplitService
 
             if (plan.IsUseTimesSplit && (src.IsInfiniteUse || !IsUseTimesSplittable(cfg)))
                 return false;
+
+            if (!HasTradeDroneRoomIfHold(ownerId, src))
+            {
+                PopBagNoSpace();
+                return false;
+            }
 
             if (!im.TryFindStackSplitPos(ownerId, cfg, out Vector2Int emptyPos))
             {
@@ -122,6 +128,8 @@ internal static class SplitService
             StackMergeHelper.NotifyItemUpdated(newItem);
             im.SyncSingleBag(ownerId);
             TryRefreshAllBagViews();
+            if (StackMergeHelper.IsTradeUiActive())
+                TryRefreshTradeBagView();
             return true;
         }
         catch (Exception e)
@@ -179,7 +187,7 @@ internal static class SplitService
             var cm = StackTableManager.Cm();
             if (im?.Cache == null || cm == null) return null;
             if (!im.Cache.TryGetValue(itemId, out var src) || src == null) return null;
-            if (StackMergeHelper.IsProtectedContainer(im, src.OwnerId) || ItemManager.IsLockedBagOwner(src.OwnerId)) return null;
+            if (IsSplitBlockedContainer(im, src.OwnerId)) return null;
 
             var cfg = cm.Get_Config_Item(src.ItemConfigId);
             if (cfg == null) return null;
@@ -233,9 +241,39 @@ internal static class SplitService
         }
     }
 
+    private static bool IsSplitBlockedContainer(ItemManager im, long ownerId)
+    {
+        if (StackMergeHelper.IsProtectedOwner(im, ownerId) || ItemManager.IsLockedBagOwner(ownerId))
+            return true;
+        return StackMergeHelper.IsTradeUiActive() && !StackMergeHelper.IsTradeUiReadyForSplit();
+    }
+
+    private static bool HasTradeDroneRoomIfHold(long ownerId, ItemData src)
+    {
+        try
+        {
+            var st = StackMergeHelper.TryGetActiveTradeState();
+            if (st == null || st.DroneOwnerId <= 0 || ownerId != st.DroneOwnerId)
+                return true;
+            int totalCells = (st.DroneCols?.Value ?? 0) * (st.DroneRows?.Value ?? 0);
+            if (totalCells <= 0) return true;
+            int usedCells = st.DroneUsedCells?.Value ?? 0;
+            var size = src.ItemSize;
+            int needCells = Math.Max(1, size.x) * Math.Max(1, size.y);
+            return usedCells + needCells <= totalCells;
+        }
+        catch { return true; }
+    }
+
     private static void TryRefreshAllBagViews()
     {
         try { Ac_Item_RefreshAllBagViews.SendAction(); }
+        catch { }
+    }
+
+    private static void TryRefreshTradeBagView()
+    {
+        try { Ac_TradeUI_RefreshBag.SendAction(); }
         catch { }
     }
 }

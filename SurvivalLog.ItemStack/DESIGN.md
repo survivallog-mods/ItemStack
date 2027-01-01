@@ -31,12 +31,12 @@
 | `StackMergeHooks` | `ItemManager.TryAddItemToBag(20)`、`FindStackableItem(7)`、`TryQuickMoveItem(5)`、`ExecuteMoveBag(6)` | Prefix/Finalizer | 接管拾取/入包/快捷转移/整包转移合堆，按 `CanMergeProps`（含动物/蛋性状与状态一致判定）与 `ShelfLifeMath` 合并并按 `GetActualWeight` 计转移预算 |
 | `FurnitureQuickMove` | `ItemManager.OnQuickMoveItem(3)` | Prefix | 功能家具食槽/加工槽右键往里放或往出取时均按 1 个或 1 次单步转移（不影响普通储物箱整堆转移、材料架返回与批量放入） |
 | `StackDragSortHooks` | `ItemManager.FindMergeTarget(3)`、`TryMergeIntoOwner(2)`、`ExecuteSmartDrop(1)`、`ExecuteSwap(2)`、`MergeStacksForHub(1)` | Prefix/Finalizer | 拖拽合并 `CountStack` 与超额 `UseTimesMerge`、无人机中控台逻辑整理 |
-| `StackDragSortHooks` | 8 处非交易整理：`Reducer_Web_BackpackUI.Trigger_RA_Sort(1)`、`Cooking.Trigger_RA_SortBag(1)`、`ToolTable/Compressor/Shredder/DroneHub/GreenhouseBuild/HusbandryUpgrade.Trigger_RA_Sort(1)` | Prefix | 在 Redux 消费快照排格前于逻辑层完成合堆并 `SyncSingleBag` |
+| `StackDragSortHooks` | 9 处整理：`Reducer_Web_BackpackUI.Trigger_RA_Sort(1)`、`Cooking.Trigger_RA_SortBag(1)`、`ToolTable/Compressor/Shredder/DroneHub/GreenhouseBuild/HusbandryUpgrade/TradeUI.Trigger_RA_Sort(1)` | Prefix | 在 Redux 消费快照排格前于逻辑层完成合堆并 `SyncSingleBag`（交易页排除已放入无人机的 `GiveJson` 物品并刷新交易视图） |
 | `ConsumerSafetyHooks` | `ItemManager.TryPreSplitForCooking(2)`、`WouldSplitForCooking(1)`、`UndoSplit(2)`、`ExecuteSmartDrop(1)`、`CookingQuickMoveCore(4)`、`Furniture.SettleCookingResult(2)`、`SettleHotPotResult(1)` | Prefix/Postfix/Finalizer | 堆叠食材上灶自动预拆 1 件与退回撤销，附旧档上灶堆叠结算兜底 |
 | `ConsumerSafetyHooks` | `Furniture.CollectBartendStock(0)`、`CostBartendIngredients(1)`、`ItemManager.ConsumeUseTimesByConfigId(3)` | Prefix/Postfix | 单次堆叠调酒按总件数计库存并精确扣件、不留僵尸堆 |
 | `ConsumerSafetyHooks` | `Furniture.OnCompressorStart(0)`、`ItemManager.ForceRemoveItem(1)` | Prefix/Finalizer | 压缩机遇 `ItemCount > 1` 逐件扣减，不毁整堆换 1 份产出 |
 | `ConsumerSafetyHooks` | `Furniture.TryFinishBrew(0)`、`ItemManager.ResolveConsumeReturnItems(3)` | Prefix/Postfix/Finalizer | 酿酒按实际消耗份数/合并瓶数等倍返还空瓶 |
-| `ConsumerSafetyHooks` | `ItemManager.UseItem(3)`、`TradeValueUses.Effective(4)` | Prefix/Finalizer/Postfix | 保护永久道具(`UseTimes=-1`)使用不误扣，多次品合并超额按实际 `UseTimes` 计交易价 |
+| `ConsumerSafetyHooks` / `TradeValueNativeHook` | `ItemManager.UseItem(3)`、`TradeValueUses.Effective(4)`（原生 `INativeDetour`） | Prefix/Finalizer/NativeDetour | 保护永久道具(`UseTimes=-1`)使用不误扣；以原生 Detour 精确透传 x64 按值参数 `Nullable<float>`（规避 Il2CppInterop Harmony 崩溃）并将合并多次品 `MaxUseTimes` 归一化回单件配置次数 |
 | `HusbandrySafetyHooks` | `Furniture.PutHusbandryItem(5)`、`PutAquariumFish(2)`、`TryRatCageMouseAdd(1)`、`ItemManager.CostItem(4)`、`Furniture.IsHusbandryIntact(1)`、`IsIntactLiveMouse(1)`、`Reducer_Web_Husbandry.IsIntactLive(1)`、`Reducer_Web_RatCage.IsIntactLiveMouse(2)`、`IsIntactLiveMouseById(2)`、`ItemManager.TryExpireHusbandryAnimal(3)` | Prefix/Postfix/Finalizer | 多次合并活体入笼/鱼缸/鼠笼原地扣 1 整只次数、剩余满 1 只即允许放入、过期变尸体保留实际总次数 |
 
 > 说明：`ItemManager.StartBattle(1)` 由 `StackTableManager` 与 `WeightHooks` 共挂；`ItemManager.ExecuteSmartDrop(1)` 由 `StackDragSortHooks` 与 `ConsumerSafetyHooks` 共挂；饲料机经基线反汇编确认原生等比结算安全，无需打补丁。
@@ -60,7 +60,8 @@
 | `StackMergeHooks.cs` | 入包 `TryAddItemToBag`、`FindStackableItem`、快捷转移 `TryQuickMoveItem`、整包转移 `ExecuteMoveBag` 补丁 |
 | `FurnitureQuickMove.cs` | 功能家具右键移入单次移 1 个/1 次（食槽/加工槽，自动同步容器 `TimeScale`） |
 | `StackDragSortHooks.cs` | 拖拽合并 `FindMergeTarget`/`TryMergeIntoOwner`/`ExecuteSmartDrop`/`ExecuteSwap`、中控台与 8 处整理补丁 |
-| `ConsumerSafetyHooks.cs` | 烹饪/火锅、调酒、压缩机、酿酒返瓶、永久道具防误扣、多次品交易定价 6 处消费安全补丁 |
+| `ConsumerSafetyHooks.cs` | 烹饪/火锅、调酒、压缩机、酿酒返瓶、永久道具防误扣 5 处消费安全补丁并安装交易定价原生钩子 |
+| `TradeValueNativeHook.cs` | 以 `INativeDetour` 原生挂钩 `TradeValueUses.Effective(4)`，规避 `Nullable<float>` 按值传参崩溃并修复合并多次品交易折价 |
 | `HusbandrySafetyHooks.cs` | 多次合并活体入笼/鱼缸/鼠笼原地扣 1 整只、完整度放行与过期变尸体保次数补丁 |
 | `SplitService.cs` | 主线程拆分执行器：`TryFindStackSplitPos` + 22 参 `AddItem`（`ownStack: true` + 防回吸）+ 源件扣减、家具页弹窗数据构建与全视图刷新 |
 | `SplitUiBridge.cs` | WebView 脚本拼接注入、全带背包家具页检测、C# 快捷键轮询、焦点守卫看门狗与 `poll()` 主线程队列消费 |
@@ -93,7 +94,7 @@
 ## 5. 硬边界与已知限制
 
 - **永久排除不改表**：`Category <= 0`、`UseTimes < 0`（无限使用）、书籍(3)、电器(4)、工具(6)、宠物(7)、机器人模块(17)、剧情品(18)、任务品(22)、整块可切食材（`CutProductId > 0`）；实例级另排 `IsInfiniteUse`、`InstanceWeight > 0`、任务品与 `InstanceVD`/`InstanceEffectEnd`/`NoPackage`/`InstanceBurnValue` 不一致物品。
-- **保护容器静音**：交易界面（`WebUI_TradeUI` 活跃）下禁用拖拽/转移/整理/拆分（入包 `TryAddItemToBag`/`FindStackableItem` 仍对非保护容器执行 `CanMergeProps` + `ShelfLifeMath` 校验，并保留多次品交易防折价修复）；工作台虚拟抽屉（`IsSyntheticBagOwner`）与禁合灶台（`IsNoMergeCookingBench`）不执行本 mod 合并与拆分。
+- **保护容器静音**：交易界面（`WebUI_TradeUI` 活跃）下禁用拖拽/转移合堆，保留 `phase == "trade"` 下的左栏/中栏拆堆与左栏一键整理合堆（严格排除已拖入无人机的 `GiveJson` 物品、拆/合后派发 `Ac_TradeUI_RefreshBag` 刷新，入包 `TryAddItemToBag`/`FindStackableItem` 仍对非保护容器执行 `CanMergeProps` + `ShelfLifeMath` 校验，并保留多次品交易防折价修复）；工作台虚拟抽屉（`IsSyntheticBagOwner`）与禁合灶台（`IsNoMergeCookingBench`）不执行本 mod 合并与拆分。
 - **无损停用与卸载**：不写存档文件、不手工克隆 `ItemData`；热关总开关时存量超限堆不强拆，下次读档或删除 dll 后由官方 `BeginStackSplitOnLoad` 自动拆开落箱；多次品合并后的 `UseTimes`/`MaxUseTimes` 原生持久化，卸载后照常用完不丢次数。
 - **不针对兄弟 mod 绕行**：不向 `CookQueue` / `CraftQueue` 做特判绕行。
 - **异常降级**：全部 Harmony 钩子与 Ticker/WebView 逻辑均外包 `try/catch`，异常静默回退原版并按阶段仅告警一次。

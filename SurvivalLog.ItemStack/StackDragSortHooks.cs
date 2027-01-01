@@ -70,6 +70,7 @@ internal static class StackDragSortHooks
                 (typeof(Reducer_Web_DroneHub), "Trigger_RA_Sort", nameof(SortDroneHubPrefix)),
                 (typeof(Reducer_Web_GreenhouseBuild), "Trigger_RA_Sort", nameof(SortGreenhousePrefix)),
                 (typeof(Reducer_Web_HusbandryUpgrade), "Trigger_RA_Sort", nameof(SortHusbandryPrefix)),
+                (typeof(Reducer_Web_TradeUI), "Trigger_RA_Sort", nameof(SortTradePrefix)),
             };
             var patchedSorts = new List<MethodBase>(sortTargets.Length);
             foreach (var (t, mName, pName) in sortTargets)
@@ -85,7 +86,7 @@ internal static class StackDragSortHooks
                 || !StackMergeOps.HasPrefix(hubMerge, harmony.Id) || patchedSorts.Any(m => !StackMergeOps.HasPrefix(m, harmony.Id)))
             { StackMergeOps.Fail("合并钩子(拖拽/整理)", "补丁校验失败"); return; }
 
-            var msg = "合并钩子(拖拽/整理)已挂上：FindMergeTarget、TryMergeIntoOwner、ExecuteSmartDrop、ExecuteSwap、MergeStacksForHub 及 8 处非交易 Trigger_RA_Sort";
+            var msg = "合并钩子(拖拽/整理)已挂上：FindMergeTarget、TryMergeIntoOwner、ExecuteSmartDrop、ExecuteSwap、MergeStacksForHub 及 9 处 Trigger_RA_Sort";
             ItemStackPlugin.Log?.LogInfo("[ItemStack] " + msg);
             ItemStackTrace.Write(msg);
         }
@@ -395,8 +396,11 @@ internal static class StackDragSortHooks
         try
         {
             var s = ItemStackConfig.Snapshot();
-            if (!s.Enabled || StackMergeHelper.IsProtectedContainer(__instance, __0)) return true;
-            StackMergeHelper.ConsolidateOwner(__instance, __0, includeVanillaMultiUse: true);
+            if (!s.Enabled || StackMergeHelper.IsProtectedOwner(__instance, __0)) return true;
+            bool inTrade = StackMergeHelper.IsTradeUiActive();
+            if (inTrade && !StackMergeHelper.IsTradeUiReadyForSplit()) return false;
+            int merges = StackMergeHelper.ConsolidateOwner(__instance, __0, includeVanillaMultiUse: true, allowInTrade: inTrade);
+            if (inTrade && merges > 0) SplitUiBridge.RequestTradeRefresh();
             return false;
         }
         catch (Exception e)
@@ -424,16 +428,12 @@ internal static class StackDragSortHooks
     });
 
     private static void SortCompressorPrefix(BaseReduxAction __0) => TryConsolidateForSort("Compressor", () =>
-    {
-        var ac = __0?.TryCast<Ac_Compressor_Sort>();
-        return ac != null && IsIndexZeroJson(ac.JsonData)
-            ? (GetUiState<State_Web_Compressor>(CompressorUiType)?.CartOwnerId?.Value ?? 0) : 0;
-    });
+        IsIndexZeroJson(__0?.TryCast<Ac_Compressor_Sort>()?.JsonData)
+            ? (GetUiState<State_Web_Compressor>(CompressorUiType)?.CartOwnerId?.Value ?? 0) : 0);
 
     private static void SortShredderPrefix(BaseReduxAction __0) => TryConsolidateForSort("Shredder", () =>
     {
-        var ac = __0?.TryCast<Ac_Shredder_Sort>();
-        if (ac == null || !IsIndexZeroJson(ac.JsonData)) return 0;
+        if (!IsIndexZeroJson(__0?.TryCast<Ac_Shredder_Sort>()?.JsonData)) return 0;
         var st = GetUiState<State_Web_Shredder>(ShredderUiType);
         return st != null && !(st.CartIsRack?.Value ?? false) ? (st.CartOwnerId?.Value ?? 0) : 0;
     });
@@ -443,23 +443,19 @@ internal static class StackDragSortHooks
         var ac = __0?.TryCast<Ac_DroneHub_Sort>();
         var st = GetUiState<State_Web_DroneHub>(DroneHubUiType);
         if (ac == null || st == null) return 0;
-        if (ac.Store) return st.StoreOwnerId?.Value ?? 0;
-        return (st.BagIsRack?.Value ?? false) ? 0 : (st.BagOwnerId?.Value ?? 0);
+        return ac.Store ? (st.StoreOwnerId?.Value ?? 0) : ((st.BagIsRack?.Value ?? false) ? 0 : (st.BagOwnerId?.Value ?? 0));
     });
 
     private static void SortGreenhousePrefix() => TryConsolidateForSort("GreenhouseBuild", () =>
-    {
-        var st = GetUiState<State_Web_GreenhouseBuild>(GreenhouseUiType);
-        return st != null && !(st.CartIsRack?.Value ?? false) ? (st.CartOwnerId?.Value ?? 0) : 0;
-    });
+        GetUiState<State_Web_GreenhouseBuild>(GreenhouseUiType) is { } st && !(st.CartIsRack?.Value ?? false) ? (st.CartOwnerId?.Value ?? 0) : 0);
 
     private static void SortHusbandryPrefix() => TryConsolidateForSort("HusbandryUpgrade", () =>
-    {
-        var st = GetUiState<State_Web_HusbandryUpgrade>(HusbandryUiType);
-        return st != null && !(st.CartIsRack?.Value ?? false) ? (st.CartOwnerId?.Value ?? 0) : 0;
-    });
+        GetUiState<State_Web_HusbandryUpgrade>(HusbandryUiType) is { } st && !(st.CartIsRack?.Value ?? false) ? (st.CartOwnerId?.Value ?? 0) : 0);
 
-    private static void TryConsolidateForSort(string source, Func<long> resolveOwner)
+    private static void SortTradePrefix() => TryConsolidateForSort("TradeUI", () =>
+        StackMergeHelper.IsTradeUiReadyForSplit() && StackMergeHelper.TryGetActiveTradeState() is { } st && !(st.BagIsRack?.Value ?? false) ? st.OwnerId : 0, allowInTrade: true);
+
+    private static void TryConsolidateForSort(string source, Func<long> resolveOwner, bool allowInTrade = false)
     {
         try
         {
@@ -467,7 +463,12 @@ internal static class StackDragSortHooks
             var im = StackMergeHelper.World()?._ItemManager;
             if (im == null) return;
             long ownerId = resolveOwner();
-            if (ownerId > 0) StackMergeHelper.ConsolidateOwner(im, ownerId);
+            if (ownerId <= 0) return;
+            int merges = StackMergeHelper.ConsolidateOwner(im, ownerId, allowInTrade: allowInTrade);
+            if (allowInTrade && merges > 0)
+            {
+                try { Ac_TradeUI_RefreshBag.SendAction(); } catch { }
+            }
         }
         catch (Exception e) { StackMergeOps.WarnOnce(ref _sortWarned, "Sort/" + source, e); }
     }

@@ -1,6 +1,9 @@
 {
   "contractSpec": 1,
   "verifiedGamekb": "",
+  "ignoreStale": [
+    "hooks:GameCore.HotUpdate.StrangerTrade.TradeValueUses.Effective"
+  ],
   "ignoreDrift": [
     "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.CollectBartendStock",
     "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.CostBartendIngredients",
@@ -30,7 +33,8 @@
     "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_GreenhouseBuild.Trigger_RA_Sort",
     "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_HusbandryUpgrade.Trigger_RA_Sort",
     "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_Shredder.Trigger_RA_Sort",
-    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_ToolTable.Trigger_RA_Sort"
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_ToolTable.Trigger_RA_Sort",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_TradeUI.Trigger_RA_Sort"
   ],
   "hooks": [
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "StartBattle", "kind": "harmony", "sig": "(GameSaveData)", "why": "进档全表改写 StackLimit 并在 Postfix 同步全容器负重" },
@@ -56,6 +60,7 @@
     { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_DroneHub", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "无人机站整理前预合并堆叠" },
     { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_GreenhouseBuild", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "温室建造整理前预合并堆叠" },
     { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_HusbandryUpgrade", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "养殖升级整理前预合并堆叠" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_TradeUI", "member": "Trigger_RA_Sort", "kind": "harmony", "sig": "(BaseReduxAction)", "why": "交易界面左栏整理前合并未放入无人机的同类堆叠" },
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "TryPreSplitForCooking", "kind": "harmony", "sig": "(long,long)", "ret": "long", "why": "烹饪入锅前将计数堆叠预拆单件" },
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "WouldSplitForCooking", "kind": "harmony", "sig": "(ItemData)", "ret": "bool", "static": true, "why": "将计数堆叠标记为需烹饪预拆" },
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "UndoSplit", "kind": "harmony", "sig": "(long,long)", "why": "烹饪取消时还原计数预拆回原堆" },
@@ -76,7 +81,7 @@
     { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "TryFinishBrew", "kind": "harmony", "sig": "()", "why": "酿酒完成记录多瓶数量以补发空瓶" },
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ResolveConsumeReturnItems", "kind": "harmony", "sig": "(int,long,bool)", "why": "酿酒与鼠笼消耗返还物按实际瓶数补发" },
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "UseItem", "kind": "harmony", "sig": "(long,long,bool)", "why": "永久使用道具(UseTimes=-1)堆叠后使用期间维持原版不扣件分支" },
-    { "type": "GameCore.HotUpdate.StrangerTrade.TradeValueUses", "member": "Effective", "kind": "harmony", "sig": "(Config_Item,int,int,Nullable<float>)", "ret": "float", "static": true, "why": "多次品合并超原上限时按实际次数缩放交易价值" },
+    { "type": "GameCore.HotUpdate.StrangerTrade.TradeValueUses", "member": "Effective", "kind": "native-detour", "sig": "(Config_Item,int,int,Nullable<float>)", "ret": "float", "static": true, "why": "通过原生 INativeDetour 规避 Nullable<float> 按值传参崩溃，并将合堆多次品 MaxUseTimes 归一化回单件配置次数" },
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "OnQuickMoveItem", "kind": "harmony", "sig": "(long,long,long)", "why": "功能家具页面右键往里放或往出取时均按 1 个或 1 次单步转移" },
     { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "PutHusbandryItem", "kind": "harmony", "sig": "(long,long,int,int,bool)", "why": "标记养殖笼活体放入窗口保护多次活体原地扣 1 整只" },
     { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "PutAquariumFish", "kind": "harmony", "sig": "(AquariumComponent,long)", "why": "标记鱼缸放鱼窗口保护多次活体原地扣 1 整只" },
@@ -95,6 +100,7 @@
     { "kind": "notify", "name": "EnumNotify_HotKey.HotKey_SetTextInputActive", "value": 23008, "why": "拆分弹窗输入焦点期间屏蔽游戏热键" },
     { "kind": "notify", "name": "EnumNotify_Camera.SetKeyboardMoveBlock", "value": 20011, "why": "拆分弹窗输入焦点期间锁定相机键盘移动" },
     { "kind": "redux", "name": "Ac_Item_RefreshAllBagViews", "why": "负重全量校准后刷新全部背包界面" },
+    { "kind": "redux", "name": "Ac_TradeUI_RefreshBag", "why": "无人机交易页面拆分后刷新交易背包与估价视图" },
     { "kind": "redux", "name": "Ac_PopText_AddPopText", "why": "拆分无空位时弹出背包空间不足提示" },
     { "kind": "redux", "name": "Ac_BackpackUI_Sort", "why": "识别双背包整理目标侧(Side A/B)" },
     { "kind": "redux", "name": "Ac_Compressor_Sort", "why": "过滤压缩机非 0 索引容器整理" },
@@ -111,7 +117,8 @@
   "webui": {
     "pages": [
       { "dir": "Root", "mode": "inject", "anchors": ["iframe-container"], "risk": "在 Root 注入 window.__ITEMSTACK__ 跨帧查找 BackpackUI/TradeUI iframe" },
-      { "dir": "BackpackUI", "mode": "inject", "anchors": ["#app",".grid-container",".item",".bag-panel","is-storage","unity-interactive"], "vueState": ["bagA","bagB","dragState.draggingId","tooltipState","sprayMode","wipeMode","renaming","tagPickerOpen"], "risk": "经 Vue setupState 识别悬停物品并在背包内挂载拆分弹窗与中键监听" }
+      { "dir": "BackpackUI", "mode": "inject", "anchors": ["#app",".grid-container",".item",".bag-panel","is-storage","unity-interactive"], "vueState": ["bagA","bagB","dragState.draggingId","tooltipState","sprayMode","wipeMode","renaming","tagPickerOpen"], "risk": "经 Vue setupState 识别悬停物品并在背包内挂载拆分弹窗与中键监听" },
+      { "dir": "TradeUI", "mode": "inject", "anchors": ["#app","id=\"tradeBagGrid\"",".col.mid",".grid-container",".item"], "vueState": ["ready","bag","drone","foot.phase","dragState.dragging","tooltipState"], "risk": "交易阶段支持对左栏背包/柜子与中栏无人机货舱物品拆分，拆完派发 Ac_TradeUI_RefreshBag 刷新" }
     ]
   },
   "chains": [

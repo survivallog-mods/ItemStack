@@ -229,9 +229,9 @@
         cancelBtn.addEventListener('click', host.close);
         okBtn.addEventListener('click', submit);
         backdrop.addEventListener('mousedown', function (e) {
+            e.stopPropagation();
             if (e.target === backdrop) {
                 e.preventDefault();
-                e.stopPropagation();
                 host.close();
             }
         });
