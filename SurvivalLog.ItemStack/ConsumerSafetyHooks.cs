@@ -29,11 +29,12 @@ internal static class ConsumerSafetyHooks
     [ThreadStatic] private static Stack<(IntPtr ReqPtr, long OrigId, long SplitId, long FromOwnerId, bool OrigDenySwap)> _smartDropFrames;
     [ThreadStatic] private static Stack<(long ItemId, bool PrevSuppress)> _quickCookFrames;
     [ThreadStatic] private static Stack<(IntPtr Ptr, (List<ItemSnap> Items, bool IsHotPot) Val)> _cookSettleFrames;
-    [ThreadStatic] private static Stack<(IntPtr Ptr, long Val)> _compressorFrames;
     [ThreadStatic] private static Stack<(IntPtr Ptr, Queue<(int ConfigId, int Extra)> Val)> _brewFrames;
+    [ThreadStatic] private static int _ratCageFoodDepth;
+    [ThreadStatic] private static (int ConfigId, int Extra) _ratCagePendingReturn;
     [ThreadStatic] private static Stack<(long ItemId, Config_Item Cfg, int PrevLimit)> _useItemFrames;
-    [ThreadStatic] private static bool _inExtraBrewReturn;
-    private static bool _cookWarned, _bartendWarned, _compWarned, _brewWarned, _tradeWarned, _useItemWarned;
+    [ThreadStatic] private static bool _inExtraReturn;
+    private static bool _cookWarned, _bartendWarned, _brewWarned, _ratWarned, _tradeWarned, _useItemWarned;
 
     internal static void Install(Harmony harmony)
     {
@@ -53,15 +54,15 @@ internal static class ConsumerSafetyHooks
                 || !Patch(harmony, id, M(furn, "CollectBartendStock"), post: nameof(CollectBartendStockPostfix))
                 || !Patch(harmony, id, M(furn, "CostBartendIngredients", typeof(Il2CppSystem.Collections.Generic.List<int>)), pre: nameof(CostBartendIngredientsPrefix))
                 || !Patch(harmony, id, M(im, "ConsumeUseTimesByConfigId", typeof(long), typeof(int), typeof(int)), pre: nameof(ConsumeUseTimesByConfigIdPrefix))
-                || !Patch(harmony, id, M(furn, "OnCompressorStart"), pre: nameof(OnCompressorStartPrefix), fin: nameof(OnCompressorStartFinalizer))
-                || !Patch(harmony, id, M(im, "ForceRemoveItem", typeof(long)), pre: nameof(ForceRemoveItemPrefix))
                 || !Patch(harmony, id, M(furn, "TryFinishBrew"), pre: nameof(TryFinishBrewPrefix), fin: nameof(TryFinishBrewFinalizer))
+                || !Patch(harmony, id, M(furn, "ConsumeRatCageFood", typeof(RatCageComponent), typeof(float)), pre: nameof(ConsumeRatCageFoodPrefix), fin: nameof(ConsumeRatCageFoodFinalizer))
+                || !Patch(harmony, id, M(furn, "AcquireRatCageFoodHead"), post: nameof(AcquireRatCageFoodHeadPostfix))
                 || !Patch(harmony, id, M(im, "ResolveConsumeReturnItems", typeof(int), typeof(long), typeof(bool)), post: nameof(ResolveConsumeReturnItemsPostfix))
                 || !Patch(harmony, id, M(im, "UseItem", typeof(long), typeof(long), typeof(bool)), pre: nameof(UseItemPrefix), fin: nameof(UseItemFinalizer))
                 || !Patch(harmony, id, AccessTools.GetDeclaredMethods(typeof(TradeValueUses)).FirstOrDefault(m => m.Name == "Effective" && m.GetParameters().Length == 4), post: nameof(TradeValueEffectivePostfix)))
                 return;
 
-            const string msg = "消费安全钩子已挂上：烹饪/火锅预拆与兜底、调酒库存/扣减、压缩机逐件消耗、酿酒返还空瓶、永久道具防误扣、多次品交易定价";
+            const string msg = "消费安全钩子已挂上：烹饪/火锅预拆与兜底、调酒库存/扣减、酿酒与鼠笼返还空瓶、永久道具防误扣、多次品交易定价";
             ItemStackPlugin.Log?.LogInfo("[ItemStack] " + msg);
             ItemStackTrace.Write(msg);
         }
@@ -79,9 +80,9 @@ internal static class ConsumerSafetyHooks
     }
 
     private static bool HasPostfix(MethodBase m, string id) => Harmony.GetPatchInfo(m)?.Postfixes.Any(p => p.owner == id) == true;
-    private static int CeilDiv(int num, int den) => num <= 0 ? 0 : (num + den - 1) / den;
-    private static long GetLeadingRoleId() { try { return StackMergeHelper.World()?._AgentManager?.GetLeadingRoleId() ?? 0L; } catch { return 0L; } }
-    private static void AppendKvList(KvList dst, KvList src) { if (dst != null && src != null) for (int i = 0; i < src.Count; i++) dst.Add(src[i]); }
+    private static int CeilDiv(int num, int den) => ConsumerMath.CeilDiv(num, den);
+    internal static long GetLeadingRoleId() { try { return StackMergeHelper.World()?._AgentManager?.GetLeadingRoleId() ?? 0L; } catch { return 0L; } }
+    internal static void AppendKvList(KvList dst, KvList src) { if (dst != null && src != null) for (int i = 0; i < src.Count; i++) dst.Add(src[i]); }
     private static void SyncOwner(ItemManager im, long ownerId) { WeightHooks.SyncOwnerWeightCache(im, ownerId); im.SyncSingleBag(ownerId); }
     private static bool TryPopFurn<T>(Stack<(IntPtr Ptr, T Val)> stk, Furniture f, out T val)
     { if (stk != null && stk.Count > 0 && f != null && stk.Peek().Ptr == f.Pointer) { val = stk.Pop().Val; return true; } val = default; return false; }
@@ -363,30 +364,6 @@ internal static class ConsumerSafetyHooks
         catch (Exception e) { WarnOnce(ref _bartendWarned, "ConsumeUseTimesByConfigId", e); return true; }
     }
 
-    private static void OnCompressorStartPrefix(Furniture __instance)
-    {
-        try { if (__instance != null && ItemStackConfig.Snapshot().Enabled) (_compressorFrames ??= new()).Push((__instance.Pointer, __instance.InstanceId)); }
-        catch (Exception e) { WarnOnce(ref _compWarned, "OnCompressorStart", e); }
-    }
-
-    private static Exception OnCompressorStartFinalizer(Furniture __instance, Exception __exception)
-    { try { _ = TryPopFurn(_compressorFrames, __instance, out _); } catch (Exception e) { WarnOnce(ref _compWarned, "OnCompressorStartFinalizer", e); } return __exception; }
-
-    private static bool ForceRemoveItemPrefix(ItemManager __instance, long __0)
-    {
-        try
-        {
-            if (_compressorFrames == null || _compressorFrames.Count == 0 || !ItemStackConfig.Snapshot().Enabled) return true;
-            long compOwnerId = _compressorFrames.Peek().Val;
-            if (__instance.Cache == null || !__instance.Cache.TryGetValue(__0, out var it) || it == null || it.OwnerId != compOwnerId || it.ItemCount <= 1) return true;
-            __instance.DecreaseItemCount(it, 1);
-            StackMergeHelper.NotifyItemUpdated(it);
-            WeightHooks.SyncOwnerWeightCache(__instance, compOwnerId);
-            return false;
-        }
-        catch (Exception e) { WarnOnce(ref _compWarned, "ForceRemoveItem", e); return true; }
-    }
-
     private static void TryFinishBrewPrefix(Furniture __instance)
     {
         try
@@ -403,10 +380,9 @@ internal static class ConsumerSafetyHooks
                 var it = items[i];
                 var cfg = it != null ? cm.Get_Config_Item(it.ItemConfigId) : null;
                 if (cfg == null || !cfg.CanBrew || it.NoPackage) continue;
-                int uses = it.UseTimes > 0 ? it.UseTimes : Math.Max(1, cfg.UseTimes);
-                int bottles = Math.Max(Math.Max(1, it.ItemCount), cfg.UseTimes > 1 ? CeilDiv(uses, cfg.UseTimes) : 1);
-                if (bottles > 1) hasExtra = true;
-                (queue ??= new()).Enqueue((it.ItemConfigId, Math.Max(0, bottles - 1)));
+                int extra = ConsumerMath.ComputeWholeSlotExtraReturns(it.ItemCount, it.UseTimes, cfg.UseTimes);
+                if (extra > 0) hasExtra = true;
+                (queue ??= new()).Enqueue((it.ItemConfigId, extra));
             }
             if (hasExtra) (_brewFrames ??= new()).Push((__instance.Pointer, queue));
         }
@@ -416,18 +392,55 @@ internal static class ConsumerSafetyHooks
     private static Exception TryFinishBrewFinalizer(Furniture __instance, Exception __exception)
     { try { _ = TryPopFurn(_brewFrames, __instance, out _); } catch (Exception e) { WarnOnce(ref _brewWarned, "TryFinishBrewFinalizer", e); } return __exception; }
 
-    private static void ResolveConsumeReturnItemsPostfix(ItemManager __instance, int __0, long __1, bool __2, KvList __result)
+    private static void ConsumeRatCageFoodPrefix()
     {
-        if (_inExtraBrewReturn || _brewFrames == null || _brewFrames.Count == 0 || __result == null) return;
+        _ratCageFoodDepth++;
+        _ratCagePendingReturn = default;
+    }
+
+    private static Exception ConsumeRatCageFoodFinalizer(Exception __exception)
+    {
+        if (_ratCageFoodDepth > 0) _ratCageFoodDepth--;
+        if (_ratCageFoodDepth == 0) _ratCagePendingReturn = default;
+        return __exception;
+    }
+
+    private static void AcquireRatCageFoodHeadPostfix(ItemData __result)
+    {
+        if (_ratCageFoodDepth <= 0) return;
+        _ratCagePendingReturn = default;
         try
         {
-            var q = _brewFrames.Peek().Val;
-            if (q == null || q.Count == 0 || q.Peek().ConfigId != __0) return;
-            int extra = q.Dequeue().Extra;
+            if (__result == null || __result.NoPackage || !ItemStackConfig.Snapshot().Enabled) return;
+            var cfg = StackTableManager.Cm()?.Get_Config_Item(__result.ItemConfigId);
+            if (cfg == null) return;
+            int extra = ConsumerMath.ComputeRatCageExtraReturns(__result.ItemCount, __result.UseTimes, cfg.UseTimes);
+            if (extra > 0) _ratCagePendingReturn = (__result.ItemConfigId, extra);
+        }
+        catch (Exception e) { WarnOnce(ref _ratWarned, "AcquireRatCageFoodHead", e); }
+    }
+
+    private static void ResolveConsumeReturnItemsPostfix(ItemManager __instance, int __0, long __1, bool __2, KvList __result)
+    {
+        if (_inExtraReturn || __result == null) return;
+        try
+        {
+            int extra = 0;
+            if (_brewFrames != null && _brewFrames.Count > 0)
+            {
+                var q = _brewFrames.Peek().Val;
+                if (q != null && q.Count > 0 && q.Peek().ConfigId == __0)
+                    extra = q.Dequeue().Extra;
+            }
+            else if (_ratCageFoodDepth > 0 && _ratCagePendingReturn.Extra > 0 && _ratCagePendingReturn.ConfigId == __0)
+            {
+                extra = _ratCagePendingReturn.Extra;
+                _ratCagePendingReturn = default;
+            }
             if (extra <= 0) return;
-            _inExtraBrewReturn = true;
+            _inExtraReturn = true;
             try { for (int i = 0; i < extra; i++) AppendKvList(__result, __instance.ResolveConsumeReturnItems(__0, __1, __2)); }
-            finally { _inExtraBrewReturn = false; }
+            finally { _inExtraReturn = false; }
         }
         catch (Exception e) { WarnOnce(ref _brewWarned, "ResolveConsumeReturnItems", e); }
     }

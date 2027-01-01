@@ -20,6 +20,7 @@
     <Compile Include="../SurvivalLog.ItemStack/WeightMath.cs" />
     <Compile Include="../SurvivalLog.ItemStack/SplitMath.cs" />
     <Compile Include="../SurvivalLog.ItemStack/AnimalStateMatch.cs" />
+    <Compile Include="../SurvivalLog.ItemStack/ConsumerMath.cs" />
   </ItemGroup>
 
 </Project>

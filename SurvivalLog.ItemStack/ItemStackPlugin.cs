@@ -12,7 +12,7 @@ public sealed class ItemStackPlugin : BasePlugin
 {
     public const string Guid = "com.local.survivallog.itemstack";
     public const string Name = "ItemStack";
-    public const string Version = "0.1.0";
+    public const string Version = "1.0.0";
 
     internal static new ManualLogSource Log;
     internal static Harmony HarmonyInstance;
@@ -30,6 +30,7 @@ public sealed class ItemStackPlugin : BasePlugin
         FurnitureQuickMove.Install(HarmonyInstance);
         StackDragSortHooks.Install(HarmonyInstance);
         ConsumerSafetyHooks.Install(HarmonyInstance);
+        CompressorAndTrapHooks.Install(HarmonyInstance);
         HusbandrySafetyHooks.Install(HarmonyInstance);
         ItemStackTicker.OnConfigApplied += WeightHooks.RefreshAllLoadedOwners;
         ItemStackTicker.OnConfigApplied += SplitUiBridge.MarkConfigDirty;

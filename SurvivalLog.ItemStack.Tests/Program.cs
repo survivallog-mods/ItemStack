@@ -52,6 +52,7 @@ internal static class Program
         TestWeightRatioEdges();
         TestSplitPlanClampAndReject();
         TestAnimalStateMatchAndHusbandrySafety();
+        TestConsumerMathSafety();
 
         Console.WriteLine(_fail == 0
             ? $"ALL GREEN ({_pass} passed)"
@@ -479,5 +480,56 @@ internal static class Program
         CheckEqual((rabbit46 >> 17) & 0x3FF, 46, "AnimalLife_LegacyPack_LifeDays46");
         CheckEqual(rabbit46 & ~(0x3FF << 17), rabbit48 & ~(0x3FF << 17), "AnimalLife_LegacyPack_PreservesOtherBits");
         CheckEqual(AnimalStateMatch.ReplaceLegacyLifeDays(0, 46f), 0, "AnimalLife_LegacyPack_ZeroUntouched");
+    }
+
+    private static void TestConsumerMathSafety()
+    {
+        // 压制机整堆展开：单件不展开，多件按 N-1 份补齐
+        CheckEqual(ConsumerMath.ComputeExtraCopies(0), 0, "Compressor_ExtraCopies_0");
+        CheckEqual(ConsumerMath.ComputeExtraCopies(1), 0, "Compressor_ExtraCopies_1");
+        CheckEqual(ConsumerMath.ComputeExtraCopies(2), 1, "Compressor_ExtraCopies_2");
+        CheckEqual(ConsumerMath.ComputeExtraCopies(3), 2, "Compressor_ExtraCopies_3");
+        CheckEqual(ConsumerMath.ComputeExtraCopies(999), 998, "Compressor_ExtraCopies_999");
+
+        // 陷阱诱饵判定：堆叠单次件（含已归零旧坏堆）走按件扣减；单件、多次合堆、无限次走原版
+        Check(ConsumerMath.ShouldUseCountConsumeForTrapBait(itemCount: 5, useTimes: 1, cfgUses: 1, isInfiniteUse: false), "TrapBait_StackedSingle_CountPath");
+        Check(ConsumerMath.ShouldUseCountConsumeForTrapBait(itemCount: 4, useTimes: 0, cfgUses: 1, isInfiniteUse: false), "TrapBait_StackedZeroCorrupted_CountPath");
+        Check(!ConsumerMath.ShouldUseCountConsumeForTrapBait(itemCount: 1, useTimes: 1, cfgUses: 1, isInfiniteUse: false), "TrapBait_Single_VanillaPath");
+        Check(!ConsumerMath.ShouldUseCountConsumeForTrapBait(itemCount: 1, useTimes: 8, cfgUses: 4, isInfiniteUse: false), "TrapBait_MultiUseMerged_VanillaPath");
+        Check(!ConsumerMath.ShouldUseCountConsumeForTrapBait(itemCount: 5, useTimes: -1, cfgUses: -1, isInfiniteUse: true), "TrapBait_Infinite_VanillaPath");
+
+        // 逐次消耗空瓶返还（陷阱/宠物食盆）：2 瓶 4 次合堆共 8 次，仅在 5->4 跨瓶补发 1 次，1->0 留给原版，总计 2 瓶
+        int modReturns8 = 0;
+        for (int uses = 8; uses >= 1; uses--)
+            modReturns8 += ConsumerMath.ComputeExtraReturnAfterSinglePortion(uses, cfgUses: 4, noPackage: false, isInfiniteUse: false);
+        CheckEqual(modReturns8, 1, "SinglePortion_Merged8Of4_ModReturns1PlusVanilla1");
+        CheckEqual(ConsumerMath.ComputeExtraReturnAfterSinglePortion(5, 4, false, false), 1, "SinglePortion_AtBoundary5To4_Returns1");
+        CheckEqual(ConsumerMath.ComputeExtraReturnAfterSinglePortion(4, 4, false, false), 0, "SinglePortion_At4To3_Returns0");
+        CheckEqual(ConsumerMath.ComputeExtraReturnAfterSinglePortion(1, 4, false, false), 0, "SinglePortion_At1To0_LeavesToVanilla");
+
+        // 半瓶+满瓶（6 次 = 2 瓶）与 3 瓶（12 次 = 3 瓶）及无包装/无限次保护
+        int modReturns6 = 0;
+        for (int uses = 6; uses >= 1; uses--)
+            modReturns6 += ConsumerMath.ComputeExtraReturnAfterSinglePortion(uses, cfgUses: 4, noPackage: false, isInfiniteUse: false);
+        CheckEqual(modReturns6, 1, "SinglePortion_Merged6Of4_ModReturns1PlusVanilla1");
+
+        int modReturns12 = 0;
+        for (int uses = 12; uses >= 1; uses--)
+            modReturns12 += ConsumerMath.ComputeExtraReturnAfterSinglePortion(uses, cfgUses: 4, noPackage: false, isInfiniteUse: false);
+        CheckEqual(modReturns12, 2, "SinglePortion_Merged12Of4_ModReturns2PlusVanilla1");
+
+        CheckEqual(ConsumerMath.ComputeExtraReturnAfterSinglePortion(5, 4, noPackage: true, isInfiniteUse: false), 0, "SinglePortion_NoPackage_Returns0");
+        CheckEqual(ConsumerMath.ComputeExtraReturnAfterSinglePortion(5, 4, noPackage: false, isInfiniteUse: true), 0, "SinglePortion_Infinite_Returns0");
+
+        // 鼠笼整格消耗空瓶返还：仅针对 ItemCount==1 且合并超单瓶的多次品补发；堆叠单次品每次只扣 1 件不补发
+        CheckEqual(ConsumerMath.ComputeRatCageExtraReturns(itemCount: 1, useTimes: 12, cfgUses: 4), 2, "RatCage_Merged12Of4_Extra2");
+        CheckEqual(ConsumerMath.ComputeRatCageExtraReturns(itemCount: 1, useTimes: 6, cfgUses: 4), 1, "RatCage_Merged6Of4_Extra1");
+        CheckEqual(ConsumerMath.ComputeRatCageExtraReturns(itemCount: 1, useTimes: 4, cfgUses: 4), 0, "RatCage_Unmerged4Of4_Extra0");
+        CheckEqual(ConsumerMath.ComputeRatCageExtraReturns(itemCount: 5, useTimes: 1, cfgUses: 1), 0, "RatCage_CountStack5_Extra0");
+
+        // 酿酒整格消耗空瓶返还：兼顾堆叠件数与多次品合并瓶数
+        CheckEqual(ConsumerMath.ComputeWholeSlotExtraReturns(itemCount: 3, useTimes: 1, cfgUses: 1), 2, "Brew_CountStack3_Extra2");
+        CheckEqual(ConsumerMath.ComputeWholeSlotExtraReturns(itemCount: 1, useTimes: 8, cfgUses: 4), 1, "Brew_Merged8Of4_Extra1");
+        CheckEqual(ConsumerMath.ComputeWholeSlotExtraReturns(itemCount: 1, useTimes: 4, cfgUses: 4), 0, "Brew_Single4Of4_Extra0");
     }
 }
