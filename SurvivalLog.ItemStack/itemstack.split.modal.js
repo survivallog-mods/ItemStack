@@ -272,7 +272,7 @@
         p.doc.body.appendChild(backdrop);
         p.win.addEventListener('keydown', onKeyDown, true);
         if (window !== p.win) window.addEventListener('keydown', onKeyDown, true);
-        modal = { backdrop: backdrop, win: p.win, input: input, onKeyDown: onKeyDown };
+        modal = { backdrop: backdrop, doc: p.doc, win: p.win, input: input, onKeyDown: onKeyDown };
 
         host.setFocus(true);
         try { p.win.focus(); } catch (e) { }
@@ -296,6 +296,10 @@
 
     IS._attachModal({
         isOpen: function () { return !!modal; },
+        isConnected: function () {
+            var w = modal && modal.doc && modal.doc.defaultView;
+            return !!(modal && modal.backdrop && modal.backdrop.isConnected && w && w.frameElement && w.frameElement.isConnected);
+        },
         open: open,
         destroy: destroy
     });

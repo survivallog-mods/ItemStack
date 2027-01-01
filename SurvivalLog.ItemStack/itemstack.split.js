@@ -26,12 +26,40 @@
     var hoverEl = null;
     var focusSent = false;
     var modalApi = null;
+    var lastUiState = -1;
 
     function refVal(v) {
         return (v && typeof v === 'object' && typeof v.value !== 'undefined') ? v.value : v;
     }
 
+    function postBridge(body) {
+        if (!window.__IS_BRIDGE__ || !window.vuplex || !window.vuplex.postMessage) return false;
+        try {
+            window.vuplex.postMessage('__ITEMSTACK__:' + body);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function computeUiState() {
+        try {
+            if (!document.getElementById('iframe-container')) return 0;
+            return (boundDoc || isModalOpen()) ? 2 : 1;
+        } catch (e) {
+            return 0;
+        }
+    }
+
+    function reportUi(force) {
+        var st = computeUiState();
+        if (!force && st === lastUiState) return st;
+        if (postBridge('ui:' + st)) lastUiState = st;
+        return st;
+    }
+
     function enqueue(cmd) {
+        if (postBridge('cmd:' + JSON.stringify([cmd]))) return;
         cmds.push(cmd);
     }
 
@@ -290,6 +318,7 @@
 
     function setFocus(active) {
         if (active) {
+            reportUi(false);
             focusSent = true;
             enqueue({ op: 'focus', active: true });
         } else if (focusSent) {
@@ -414,12 +443,17 @@
     }
 
     function syncFrame() {
+        if (isModalOpen() && modalApi.isConnected && !modalApi.isConnected()) {
+            closeModal();
+        }
         var p = findActivePage();
         if (!p) {
             if (boundDoc || isModalOpen() || focusSent) unbind();
+            reportUi(false);
             return null;
         }
         bind(p);
+        reportUi(false);
         return p;
     }
 
@@ -428,6 +462,11 @@
         _attachModal: function (next) {
             modalApi = next;
             api._modal = next;
+        },
+        _notifyReady: function () {
+            lastUiState = -1;
+            syncFrame();
+            if (postBridge('ready')) reportUi(true);
         },
         setConfig: function (next) {
             try {

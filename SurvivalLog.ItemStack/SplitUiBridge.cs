@@ -55,6 +55,7 @@ internal static class SplitUiBridge
     };
     private static readonly Il2CppSystem.Type ShopUiType = Il2CppType.From(typeof(WebUI_ShopUI));
     private static readonly ConcurrentQueue<PollPacket> _pollInbox = new();
+    private static readonly ConcurrentQueue<string> _bridgeInbox = new();
     private static readonly Queue<SplitCmd> _cmdQueue = new();
     private static readonly HashSet<string> _warned = new();
 
@@ -72,6 +73,10 @@ internal static class SplitUiBridge
 
     internal static void MarkConfigDirty() => _configDirty = true;
     internal static void RequestTradeRefresh() => _pendingTradeRefresh = true;
+    internal static void EnqueueBridgeMessage(string msg)
+    {
+        if (!string.IsNullOrEmpty(msg)) _bridgeInbox.Enqueue(msg);
+    }
 
     internal static void Tick()
     {
@@ -91,7 +96,7 @@ internal static class SplitUiBridge
             bool isBackpackVisible = IsBackpackVisible();
 
             CheckWebViewLifecycle(web, layer);
-            ConsumeAsyncSignals();
+            ConsumeAsyncSignals(layer);
             DrainPendingCommands(isBackpackVisible, s.Enabled, web, layer);
             EnforceFocusWatchdog(isBackpackVisible, s.Enabled, web, layer);
 
@@ -99,7 +104,7 @@ internal static class SplitUiBridge
 
             if (isBackpackVisible && !_wasBackpackVisible)
             {
-                _jsUiStateSeen = false;
+                if (!SplitMessageBridge.Installed) _jsUiStateSeen = false;
                 _nextPollTime = 0f;
                 if (!_multiUseMapReady) _configDirty = true;
             }
@@ -110,6 +115,16 @@ internal static class SplitUiBridge
                 PollHotKeys(web, in s);
 
             float now = Time.unscaledTime;
+            if (SplitMessageBridge.Installed)
+            {
+                if (!_live && now >= _nextInjectTime)
+                {
+                    _nextInjectTime = now + InjectCooldownSec;
+                    TryInjectBootstrap(web, now);
+                }
+                return;
+            }
+
             if (!CanStartCallback(now)) return;
 
             if (_live && now >= _nextPollTime)
@@ -149,22 +164,66 @@ internal static class SplitUiBridge
         if (_modalFocusHeld) SetModalFocus(false, layer, "WebView重建");
     }
 
-    private static void ConsumeAsyncSignals()
+    private static void ConsumeAsyncSignals(WebUILayer layer)
     {
+        while (_bridgeInbox.TryDequeue(out var msg)) HandleBridgeMessage(msg, layer);
+
         if (Interlocked.Exchange(ref _ackPending, 0) > 0)
         {
-            _live = true;
-            _configPushed = false;
-            _configDirty = true;
-            if (!_injectedLogged)
-            {
-                _injectedLogged = true;
-                ItemStackPlugin.Log?.LogInfo("[ItemStack] 背包拆分脚本已注入 WebView");
-                ItemStackTrace.Write("split script injected");
-            }
+            MarkBridgeLive();
         }
 
         while (_pollInbox.TryDequeue(out var pkt)) HandlePollPacket(pkt);
+    }
+
+    private static void MarkBridgeLive()
+    {
+        _live = true;
+        _configPushed = false;
+        _configDirty = true;
+        if (!_injectedLogged)
+        {
+            _injectedLogged = true;
+            ItemStackPlugin.Log?.LogInfo("[ItemStack] 背包拆分脚本已注入 WebView");
+            ItemStackTrace.Write("split script injected");
+        }
+    }
+
+    private static void HandleBridgeMessage(string msg, WebUILayer layer)
+    {
+        if (msg == "reload")
+        {
+            _cmdQueue.Clear();
+            _live = _configPushed = _jsUiStateSeen = false;
+            _jsUiState = 0;
+            _configDirty = true;
+            _nextInjectTime = 0f;
+            if (_modalFocusHeld) SetModalFocus(false, layer, "Root重载");
+            return;
+        }
+        if (msg == "ready")
+        {
+            _jsUiStateSeen = false;
+            _jsUiState = 0;
+            MarkBridgeLive();
+            return;
+        }
+        if (msg.StartsWith("ui:", StringComparison.Ordinal) && msg.Length >= 4)
+        {
+            int st = msg[3] == '2' ? 2 : (msg[3] == '1' ? 1 : 0);
+            _jsUiStateSeen = true;
+            _jsUiState = st;
+            if (st == 0)
+            {
+                _live = _configPushed = false;
+                _configDirty = true;
+            }
+            return;
+        }
+        if (msg.StartsWith("cmd:", StringComparison.Ordinal))
+        {
+            ParseRawBatch(msg.Substring(4));
+        }
     }
 
     private static void HandlePollPacket(PollPacket pkt)
@@ -230,7 +289,11 @@ internal static class SplitUiBridge
     {
         if (_modalFocusHeld == active) return;
         _modalFocusHeld = active;
-        if (active) { _modalFocusPollSeq = _nextPollSeq + 1; _jsUiStateSeen = false; }
+        if (active && !SplitMessageBridge.Installed)
+        {
+            _modalFocusPollSeq = _nextPollSeq + 1;
+            _jsUiStateSeen = false;
+        }
 
         try { layer?.SetKeyboardEnabled(active); }
         catch (Exception e) { WarnOnce("kb", "SetKeyboardEnabled 异常：" + e.Message); }
@@ -349,10 +412,16 @@ internal static class SplitUiBridge
         if (!_bootstrapTried) { _bootstrapTried = true; _bootstrap = ReadBootstrap(); }
         if (string.IsNullOrEmpty(_bootstrap)) return;
 
+        if (SplitMessageBridge.Installed)
+        {
+            Exec(web, "window.__IS_BRIDGE__=1;if(!(window.__ITEMSTACK__&&window.__ITEMSTACK__._modal)){" + _bootstrap + "}if(window.__ITEMSTACK__&&window.__ITEMSTACK__._notifyReady)window.__ITEMSTACK__._notifyReady();");
+            return;
+        }
+
         _ackCb ??= Cb(OnAck);
         _cbSentAt = now;
         Interlocked.Exchange(ref _cbInFlight, 1);
-        try { web.ExecuteJavaScript("((window.__ITEMSTACK__&&window.__ITEMSTACK__._modal)||(" + _bootstrap + "),window.__ITEMSTACK__&&window.__ITEMSTACK__._modal?'IS_OK':'IS_BAD')", _ackCb); }
+        try { web.ExecuteJavaScript("(function(){if(!(window.__ITEMSTACK__&&window.__ITEMSTACK__._modal)){" + _bootstrap + "}return window.__ITEMSTACK__&&window.__ITEMSTACK__._modal?'IS_OK':'IS_BAD';})()", _ackCb); }
         catch (Exception e) { Interlocked.Exchange(ref _cbInFlight, 0); WarnOnce("inject", "注入异常：" + e.Message); }
     }
 
@@ -369,9 +438,10 @@ internal static class SplitUiBridge
                 if (stream == null) { WarnOnce("res", "内嵌资源缺失：" + part); return null; }
                 using var sr = new StreamReader(stream, Encoding.UTF8);
                 string text = sr.ReadToEnd().TrimEnd(';', ' ', '\r', '\n', '\t');
-                if (sb.Length > 0) sb.Append(',');
+                if (sb.Length > 0) sb.Append(";\n");
                 sb.Append(text);
             }
+            if (sb.Length > 0) sb.Append(';');
             return sb.ToString();
         }
         catch (Exception e) { WarnOnce("res", "内嵌资源读取失败：" + e.Message); return null; }

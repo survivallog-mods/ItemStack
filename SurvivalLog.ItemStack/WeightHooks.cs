@@ -244,7 +244,7 @@ internal static class WeightHooks
             var stateComp = AgentTools.GetAgentComponent<BagStateComponent>(agent);
             if (bagComp == null && stateComp == null) return false;
 
-            int exactWeight = Math.Max(0, im.RecalcOwnerWeight(ownerId));
+            int exactWeight = CalcOwnerWeightReadOnly(im, ownerId);
             bool changed = false;
             if (bagComp != null && SyncBagComponent(bagComp, exactWeight)) changed = true;
             if (stateComp != null && SyncBagStateComponent(stateComp, exactWeight)) changed = true;
@@ -259,6 +259,22 @@ internal static class WeightHooks
         {
             _inSync = false;
         }
+    }
+
+    private static int CalcOwnerWeightReadOnly(ItemManager im, long ownerId)
+    {
+        if (im?.OwnerCache == null || !im.OwnerCache.TryGetValue(ownerId, out var dict) || dict == null)
+            return 0;
+
+        long total = 0;
+        foreach (var kv in dict)
+        {
+            var item = kv.Value;
+            if (item == null || item.OwnerId != ownerId || item.ItemCount <= 0) continue;
+            int w = im.GetItemActualWeight(item);
+            if (w > 0) total += w;
+        }
+        return total > int.MaxValue ? int.MaxValue : (int)total;
     }
 
     private static bool SyncBagComponent(BagComponent bagComp, int exactWeight)
