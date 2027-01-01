@@ -30,7 +30,30 @@ internal static class SplitUiBridge
     private readonly record struct SplitCmd(string Op, long ItemId, int Qty, bool Active);
     private readonly record struct PollPacket(int Seq, string Raw);
 
-    private static readonly Il2CppSystem.Type BackpackUiType = Il2CppType.From(typeof(WebUI_BackpackUI));
+    private static readonly Il2CppSystem.Type[] SplitUiTypes =
+    {
+        Il2CppType.From(typeof(WebUI_BackpackUI)),
+        Il2CppType.From(typeof(WebUI_Cooking)),
+        Il2CppType.From(typeof(WebUI_Husbandry)),
+        Il2CppType.From(typeof(WebUI_RatCage)),
+        Il2CppType.From(typeof(WebUI_Brew)),
+        Il2CppType.From(typeof(WebUI_Dye)),
+        Il2CppType.From(typeof(WebUI_Shredder)),
+        Il2CppType.From(typeof(WebUI_Compressor)),
+        Il2CppType.From(typeof(WebUI_FeedMill)),
+        Il2CppType.From(typeof(WebUI_FuelGenerator)),
+        Il2CppType.From(typeof(WebUI_Heater)),
+        Il2CppType.From(typeof(WebUI_ToolTable)),
+        Il2CppType.From(typeof(WebUI_DroneHub)),
+        Il2CppType.From(typeof(WebUI_TrashCan)),
+        Il2CppType.From(typeof(WebUI_GreenhouseBuild)),
+        Il2CppType.From(typeof(WebUI_HusbandryUpgrade)),
+        Il2CppType.From(typeof(WebUI_TrapPanel)),
+        Il2CppType.From(typeof(WebUI_DailyFert)),
+        Il2CppType.From(typeof(WebUI_AidDepot)),
+        Il2CppType.From(typeof(WebUI_MaterialRack))
+    };
+    private static readonly Il2CppSystem.Type ShopUiType = Il2CppType.From(typeof(WebUI_ShopUI));
     private static readonly ConcurrentQueue<PollPacket> _pollInbox = new();
     private static readonly Queue<SplitCmd> _cmdQueue = new();
     private static readonly HashSet<string> _warned = new();
@@ -170,6 +193,12 @@ internal static class SplitUiBridge
             {
                 SplitService.ExecuteSplit(cmd.ItemId, cmd.Qty);
             }
+            else if (cmd.Op == "modalInfo" && enabled && isBackpackVisible && web != null)
+            {
+                string json = SplitService.TryBuildModalInfoJson(cmd.ItemId);
+                if (!string.IsNullOrEmpty(json))
+                    Exec(web, "window.__ITEMSTACK__&&__ITEMSTACK__.openModalWithInfo(" + json + ")");
+            }
         }
     }
 
@@ -247,9 +276,20 @@ internal static class SplitUiBridge
         {
             if (StackMergeHelper.IsTradeUiActive() || !BaseSingleton<ReduxUISystem>.IsInstanceCreated) return false;
             var rus = BaseSingleton<ReduxUISystem>.Instance;
-            if (rus == null || !rus.IsUIActive(BackpackUiType)) return false;
-            var st = rus.GetStateByUI(BackpackUiType)?.TryCast<State_Web_BackpackUI>();
-            return st == null || !st.IsClearedByClearUI;
+            if (rus == null) return false;
+            if (rus.IsUIActive(ShopUiType))
+            {
+                var shopSt = rus.GetStateByUI(ShopUiType);
+                if (shopSt == null || !shopSt.IsClearedByClearUI) return false;
+            }
+            for (int i = 0; i < SplitUiTypes.Length; i++)
+            {
+                var t = SplitUiTypes[i];
+                if (!rus.IsUIActive(t)) continue;
+                var st = rus.GetStateByUI(t);
+                if (st == null || !st.IsClearedByClearUI) return true;
+            }
+            return false;
         }
         catch { return false; }
     }
@@ -360,6 +400,12 @@ internal static class SplitUiBridge
                     long qty = ReadInt64(elem, "qty");
                     if (itemId > 0 && qty > 0 && qty <= int.MaxValue)
                         _cmdQueue.Enqueue(new SplitCmd("split", itemId, (int)qty, false));
+                }
+                else if (op == "modalInfo")
+                {
+                    long itemId = ReadInt64(elem, "itemId");
+                    if (itemId > 0)
+                        _cmdQueue.Enqueue(new SplitCmd("modalInfo", itemId, 0, false));
                 }
             }
         }

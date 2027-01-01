@@ -72,6 +72,7 @@ internal sealed class ItemStackTicker : MonoBehaviour
                 $"[热更] Enabled={s.Enabled} MaxStack={s.MaxStackCount} RemoveWeightCap={s.RemoveWeightCap} " +
                 $"WeightRatio={s.WeightRatio:0.##} MultiUse={s.AllowMultiUseMerge} " +
                 $"Perishable={s.AllowPerishableStack}/{s.PerishableLifeRule} " +
+                $"Animal={s.AllowAnimalStateMerge}/{s.AnimalLifeRule} " +
                 $"扫描={scanned} 改写={changed} 耗时={ms:F1}ms";
             ItemStackTrace.Write(line);
         }

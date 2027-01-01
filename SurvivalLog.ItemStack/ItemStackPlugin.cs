@@ -27,8 +27,10 @@ public sealed class ItemStackPlugin : BasePlugin
         StackTableManager.Install(HarmonyInstance);
         WeightHooks.Install(HarmonyInstance);
         StackMergeHooks.Install(HarmonyInstance);
+        FurnitureQuickMove.Install(HarmonyInstance);
         StackDragSortHooks.Install(HarmonyInstance);
         ConsumerSafetyHooks.Install(HarmonyInstance);
+        HusbandrySafetyHooks.Install(HarmonyInstance);
         ItemStackTicker.OnConfigApplied += WeightHooks.RefreshAllLoadedOwners;
         ItemStackTicker.OnConfigApplied += SplitUiBridge.MarkConfigDirty;
         ItemStackTicker.OnMainThreadTick += SplitUiBridge.Tick;
@@ -38,7 +40,8 @@ public sealed class ItemStackPlugin : BasePlugin
         var summary =
             $"v{Version} Enabled={s.Enabled} MaxStack={s.MaxStackCount} RemoveWeightCap={s.RemoveWeightCap} " +
             $"WeightRatio={s.WeightRatio:0.##} MultiUse={s.AllowMultiUseMerge} " +
-            $"Perishable={s.AllowPerishableStack}/{s.PerishableLifeRule} Split={s.SplitOneKey}/{s.SplitPopupKey}";
+            $"Perishable={s.AllowPerishableStack}/{s.PerishableLifeRule} " +
+            $"Animal={s.AllowAnimalStateMerge}/{s.AnimalLifeRule} Split={s.SplitOneKey}/{s.SplitPopupKey}";
         Log.LogInfo($"[ItemStack] loaded {summary}");
         ItemStackTrace.Write($"loaded {summary}");
 

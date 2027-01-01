@@ -105,6 +105,89 @@ internal static class StackMergeHelper
         return new ShelfLifeSample(item.StartTime, item.TimeLeft, item.TimeLeftFrac, item.TimeScale, item.OriginalTimeLeft);
     }
 
+    internal static bool AreAnimalStatesCompatible(
+        int itemConfigId, int srcState, int dstState, bool allowAnimalStateMerge)
+    {
+        if (srcState == dstState) return true;
+        if (!allowAnimalStateMerge) return false;
+        try
+        {
+            var cm = StackTableManager.Cm();
+            var babySp = cm?.FindHusbandryByBabyItem(itemConfigId);
+            var eggSp = babySp == null ? cm?.FindHusbandryByEgg(itemConfigId) : null;
+            var kind = babySp != null ? AnimalKind.Baby : (eggSp != null ? AnimalKind.Egg : AnimalKind.Adult);
+            int defaultBabyLive = ResolveDefaultBabyLiveItem(babySp);
+            var a = BuildAnimalKey(kind, babySp, defaultBabyLive, srcState);
+            var b = BuildAnimalKey(kind, babySp, defaultBabyLive, dstState);
+            return AnimalStateMatch.AreCompatible(in a, in b);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static void ApplyMergedAnimalLife(
+        ItemData dst, int oldWeight, int srcAnimalState, int addedWeight, Config_Item cfg, AnimalLifeRule rule)
+    {
+        if (dst == null || cfg == null || addedWeight <= 0) return;
+        int dstState = dst.AnimalState;
+        if (dstState == srcAnimalState || (dstState == 0 && srcAnimalState == 0)) return;
+        try
+        {
+            var cm = StackTableManager.Cm();
+            if (cm != null && cm.FindHusbandryByEgg(cfg.ID) != null) return;
+
+            float dstDays = HusbandryRules.HasState(dstState) ? HusbandryRules.UnpackLifeDays(dstState) : 0f;
+            float srcDays = HusbandryRules.HasState(srcAnimalState) ? HusbandryRules.UnpackLifeDays(srcAnimalState) : 0f;
+            float merged = AnimalStateMatch.MergeLifeDays(dstDays, oldWeight, srcDays, addedWeight, rule);
+            if (merged <= 0f) return;
+
+            if (dstState > 0 && (dstState & 1) != 0)
+            {
+                dst.AnimalState = AnimalStateMatch.ReplaceLegacyLifeDays(dstState, merged);
+                return;
+            }
+            if (dstState < 0 && (dstState & 0x40000000) == 0)
+            {
+                var rec = HusbandryLedger.Find(HusbandryRules.UnpackRecordId(dstState));
+                if (rec != null) rec.MaxLife = merged;
+                return;
+            }
+            if (dstState == 0 && srcAnimalState > 0 && (srcAnimalState & 1) != 0)
+            {
+                dst.AnimalState = AnimalStateMatch.ReplaceLegacyLifeDays(srcAnimalState, merged);
+                return;
+            }
+            if (dstState == 0 && srcAnimalState < 0 && (srcAnimalState & 0x40000000) == 0)
+            {
+                dst.AnimalState = srcAnimalState;
+                var rec = HusbandryLedger.Find(HusbandryRules.UnpackRecordId(srcAnimalState));
+                if (rec != null) rec.MaxLife = merged;
+            }
+        }
+        catch { }
+    }
+
+    private static int ResolveDefaultBabyLiveItem(Config_Husbandry sp)
+    {
+        if (sp == null) return 0;
+        if (sp.OffspringItemId > 0) return sp.OffspringItemId;
+        var ids = sp.ItemIds;
+        return ids != null && ids.Count > 0 ? ids[0] : 0;
+    }
+
+    private static AnimalMergeKey BuildAnimalKey(AnimalKind kind, Config_Husbandry babySp, int defaultBabyLive, int state)
+    {
+        int traits = HusbandryRules.UnpackTraits(state);
+        int sick = kind == AnimalKind.Egg ? 0 : HusbandryRules.UnpackSick(state);
+        bool hasState = HusbandryRules.HasState(state);
+        float grow = kind == AnimalKind.Baby && hasState ? HusbandryRules.UnpackGrow(state) : 0f;
+        int liveId = kind == AnimalKind.Baby && hasState && babySp != null ? HusbandryRules.UnpackLiveItem(state, babySp) : 0;
+        int eggBreed = kind == AnimalKind.Egg ? HusbandryRules.UnpackEggBreed(state) : 0;
+        return AnimalStateMatch.BuildKey(kind, traits, sick, grow, hasState, liveId, defaultBabyLive, eggBreed);
+    }
+
     internal static bool CanMergeProps(
         in MergeSourceProps src, ItemData dst, Config_Item cfg, in StackSettings s, float nowHours, bool isManualDrag)
     {
@@ -114,7 +197,8 @@ internal static class StackMergeHelper
         if (src.IsInfiniteUse != dst.IsInfiniteUse || (cfg.UseTimes > 1 && src.IsInfiniteUse)) return false;
         if (src.InstanceWeight != 0 || dst.InstanceWeight != 0) return false;
         if (src.Locked || (!isManualDrag && dst.Locked)) return false;
-        if (src.Polluted != dst.Polluted || src.Soaked != dst.Soaked || src.AnimalState != dst.AnimalState
+        if (src.Polluted != dst.Polluted || src.Soaked != dst.Soaked
+            || !AreAnimalStatesCompatible(cfg.ID, src.AnimalState, dst.AnimalState, s.AllowAnimalStateMerge)
             || (cfg.UseTimes <= 1 && src.NoPackage != dst.NoPackage) || src.InstanceBurnValue != dst.InstanceBurnValue)
             return false;
         if (!ItemValueDisplayHelper.AreVdEqual(src.InstanceVD, dst.InstanceVD)) return false;
@@ -245,8 +329,8 @@ internal static class StackMergeHelper
                 if (xfer <= 0) continue;
 
                 gone = isCount
-                    ? StackMergeOps.TransferCountStack(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule)
-                    : StackMergeOps.TransferUseTimes(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule);
+                    ? StackMergeOps.TransferCountStack(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule, s.AnimalLifeRule)
+                    : StackMergeOps.TransferUseTimes(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule, s.AnimalLifeRule);
                 merges++;
                 if (gone) break;
             }

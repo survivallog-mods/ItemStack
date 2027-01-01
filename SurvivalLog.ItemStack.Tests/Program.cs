@@ -51,6 +51,7 @@ internal static class Program
         TestShelfLifeCrossTimeScale();
         TestWeightRatioEdges();
         TestSplitPlanClampAndReject();
+        TestAnimalStateMatchAndHusbandrySafety();
 
         Console.WriteLine(_fail == 0
             ? $"ALL GREEN ({_pass} passed)"
@@ -392,5 +393,91 @@ internal static class Program
         }
         CheckEqual(curUses, 1, "Split_LoopUse_EndsAt1");
         Check(!SplitMath.TryPlan(1, curUses, 4, true, 1).Valid, "Split_LoopUse_At1_Rejected");
+    }
+
+    private static void TestAnimalStateMatchAndHusbandrySafety()
+    {
+        // 成体：野生/笼出（忽略寿命、留种、谱系号）只要性状与生病一致即允许合并
+        var wildRabbit = AnimalStateMatch.BuildKey(AnimalKind.Adult, traits: 0, sick: 0, grow: 0f, hasState: false, liveItemId: 0, defaultBabyLiveItemId: 0, eggBreed: 0);
+        var penRabbitA = AnimalStateMatch.BuildKey(AnimalKind.Adult, traits: 0, sick: 0, grow: 1f, hasState: true, liveItemId: 30014, defaultBabyLiveItemId: 0, eggBreed: 0);
+        var penRabbitBig1 = AnimalStateMatch.BuildKey(AnimalKind.Adult, traits: 1, sick: 0, grow: 1f, hasState: true, liveItemId: 30014, defaultBabyLiveItemId: 0, eggBreed: 0);
+        var penRabbitBig2 = AnimalStateMatch.BuildKey(AnimalKind.Adult, traits: 1, sick: 0, grow: 1f, hasState: true, liveItemId: 30014, defaultBabyLiveItemId: 0, eggBreed: 0);
+        var sickFishA = AnimalStateMatch.BuildKey(AnimalKind.Adult, traits: 0, sick: 2, grow: 1f, hasState: true, liveItemId: 30033, defaultBabyLiveItemId: 0, eggBreed: 0);
+        var sickFishB = AnimalStateMatch.BuildKey(AnimalKind.Adult, traits: 0, sick: 2, grow: 1f, hasState: true, liveItemId: 30033, defaultBabyLiveItemId: 0, eggBreed: 0);
+        var healthyFish = AnimalStateMatch.BuildKey(AnimalKind.Adult, traits: 0, sick: 0, grow: 1f, hasState: true, liveItemId: 30033, defaultBabyLiveItemId: 0, eggBreed: 0);
+
+        Check(AnimalStateMatch.AreCompatible(wildRabbit, penRabbitA), "Animal_AdultWildAndPen_Compatible");
+        Check(AnimalStateMatch.AreCompatible(penRabbitBig1, penRabbitBig2), "Animal_AdultSameTrait_Compatible");
+        Check(!AnimalStateMatch.AreCompatible(penRabbitA, penRabbitBig1), "Animal_AdultDiffTrait_Rejected");
+        Check(AnimalStateMatch.AreCompatible(sickFishA, sickFishB), "Animal_AdultSameSick_Compatible");
+        Check(!AnimalStateMatch.AreCompatible(healthyFish, sickFishA), "Animal_AdultHealthyVsSick_Rejected");
+
+        // 幼崽：需成长百分比与成年变种一致
+        var babyWild = AnimalStateMatch.BuildKey(AnimalKind.Baby, 0, 0, 0f, false, 0, 30087, 0);
+        var babyPen0 = AnimalStateMatch.BuildKey(AnimalKind.Baby, 0, 0, 0f, true, 30087, 30087, 0);
+        var babyPen60 = AnimalStateMatch.BuildKey(AnimalKind.Baby, 0, 0, 0.6f, true, 30087, 30087, 0);
+        var babyPen60DiffVar = AnimalStateMatch.BuildKey(AnimalKind.Baby, 0, 0, 0.6f, true, 30014, 30087, 0);
+
+        Check(AnimalStateMatch.AreCompatible(babyWild, babyPen0), "Animal_BabyWildAndPen0SameVar_Compatible");
+        Check(!AnimalStateMatch.AreCompatible(babyPen0, babyPen60), "Animal_BabyDiffGrow_Rejected");
+        Check(!AnimalStateMatch.AreCompatible(babyPen60, babyPen60DiffVar), "Animal_BabyDiffVariant_Rejected");
+
+        // 蛋：普通野生蛋与普通笼出蛋一致；变异蛋需性状与品种一致
+        var shopEgg = AnimalStateMatch.BuildKey(AnimalKind.Egg, 0, 0, 0f, false, 0, 0, 0);
+        var penEgg = AnimalStateMatch.BuildKey(AnimalKind.Egg, 0, 0, 0f, true, 0, 0, 0);
+        var breedEggA = AnimalStateMatch.BuildKey(AnimalKind.Egg, 4, 0, 0f, true, 0, 0, 12);
+        var breedEggB = AnimalStateMatch.BuildKey(AnimalKind.Egg, 4, 0, 0f, true, 0, 0, 12);
+        var breedEggOther = AnimalStateMatch.BuildKey(AnimalKind.Egg, 4, 0, 0f, true, 0, 0, 13);
+
+        Check(AnimalStateMatch.AreCompatible(shopEgg, penEgg), "Animal_OrdinaryShopAndPenEgg_Compatible");
+        Check(AnimalStateMatch.AreCompatible(breedEggA, breedEggB), "Animal_SameBreedEgg_Compatible");
+        Check(!AnimalStateMatch.AreCompatible(penEgg, breedEggA), "Animal_PlainVsBreedEgg_Rejected");
+        Check(!AnimalStateMatch.AreCompatible(breedEggA, breedEggOther), "Animal_DiffBreedEgg_Rejected");
+
+        // 整只满次、完整度与入笼原地扣减
+        CheckEqual(AnimalStateMatch.ComputeLiveUnitUses(4, 0), 4, "Husbandry_UnitUses_NormalRabbit4");
+        CheckEqual(AnimalStateMatch.ComputeLiveUnitUses(4, AnimalStateMatch.TraitBigMask), 8, "Husbandry_UnitUses_TraitBigRabbit8");
+
+        Check(!AnimalStateMatch.IsIntactMergedLive(3, 4, 4, 0), "Husbandry_Intact_UnmergedUsed3Of4_False");
+        Check(!AnimalStateMatch.IsIntactMergedLive(4, 4, 4, 0), "Husbandry_Intact_UnmergedFull4Of4_FalseForModOverride");
+        Check(AnimalStateMatch.IsIntactMergedLive(7, 8, 4, 0), "Husbandry_Intact_Merged7Of8_True");
+        Check(!AnimalStateMatch.IsIntactMergedLive(3, 8, 4, 0), "Husbandry_Intact_Merged3Of8_False");
+        Check(AnimalStateMatch.IsIntactMergedLive(15, 16, 4, AnimalStateMatch.TraitBigMask), "Husbandry_Intact_TraitBig15Of16_True");
+        Check(!AnimalStateMatch.IsIntactMergedLive(7, 16, 4, AnimalStateMatch.TraitBigMask), "Husbandry_Intact_TraitBig7Of16_False");
+
+        Check(AnimalStateMatch.TryPlanHusbandryPutDeduction(1, 8, 4, 0, out int uNext, out int uMax), "Husbandry_Put8Of4_Deducts");
+        CheckEqual(uNext, 4, "Husbandry_Put8Of4_NextUses4");
+        CheckEqual(uMax, 4, "Husbandry_Put8Of4_NextMax4");
+
+        Check(AnimalStateMatch.TryPlanHusbandryPutDeduction(1, 7, 4, 0, out uNext, out uMax), "Husbandry_Put7Of4_Deducts");
+        CheckEqual(uNext, 3, "Husbandry_Put7Of4_NextUses3");
+        CheckEqual(uMax, 4, "Husbandry_Put7Of4_NextMax4");
+
+        Check(!AnimalStateMatch.TryPlanHusbandryPutDeduction(1, 4, 4, 0, out _, out _), "Husbandry_Put4Of4_FallthroughVanilla");
+        Check(AnimalStateMatch.TryPlanHusbandryPutDeduction(1, 16, 4, AnimalStateMatch.TraitBigMask, out uNext, out uMax), "Husbandry_PutBig16Of8_Deducts");
+        CheckEqual(uNext, 8, "Husbandry_PutBig16Of8_NextUses8");
+        CheckEqual(uMax, 8, "Husbandry_PutBig16Of8_NextMax8");
+        Check(!AnimalStateMatch.TryPlanHusbandryPutDeduction(1, 8, 4, AnimalStateMatch.TraitBigMask, out _, out _), "Husbandry_PutBig8Of8_FallthroughVanilla");
+        Check(!AnimalStateMatch.TryPlanHusbandryPutDeduction(5, 1, 1, 0, out _, out _), "Husbandry_PutCountStack_FallthroughVanilla");
+
+        // 养殖动物合堆默认开关与寿命合并策略
+        var defSettings = new StackSettings();
+        Check(!defSettings.AllowAnimalStateMerge, "Settings_AllowAnimalStateMerge_DefaultFalse");
+        CheckEqual(defSettings.AnimalLifeRule, AnimalLifeRule.WeightedAverage, "Settings_AnimalLifeRule_DefaultWeightedAvg");
+
+        CheckNear(AnimalStateMatch.MergeLifeDays(48f, 4, 44f, 4, AnimalLifeRule.WeightedAverage), 46f, 0.001f, "AnimalLife_WeightedAvg_48And44_Is46");
+        CheckNear(AnimalStateMatch.MergeLifeDays(48f, 8, 44f, 4, AnimalLifeRule.WeightedAverage), 46.667f, 0.01f, "AnimalLife_WeightedAvg_Weight2To1");
+        CheckNear(AnimalStateMatch.MergeLifeDays(48f, 4, 44f, 4, AnimalLifeRule.Shortest), 44f, 0.001f, "AnimalLife_Shortest_Is44");
+        CheckNear(AnimalStateMatch.MergeLifeDays(48f, 4, 44f, 4, AnimalLifeRule.Longest), 48f, 0.001f, "AnimalLife_Longest_Is48");
+        CheckNear(AnimalStateMatch.MergeLifeDays(0f, 4, 48f, 4, AnimalLifeRule.WeightedAverage), 48f, 0.001f, "AnimalLife_WildDstPenSrc_Takes48");
+        CheckNear(AnimalStateMatch.MergeLifeDays(48f, 4, 0f, 4, AnimalLifeRule.Shortest), 48f, 0.001f, "AnimalLife_PenDstWildSrc_Keeps48");
+        CheckNear(AnimalStateMatch.MergeLifeDays(0f, 4, 0f, 4, AnimalLifeRule.WeightedAverage), 0f, 0.001f, "AnimalLife_BothWild_Stays0");
+
+        // Legacy AnimalState 仅替换 bits 17..26 寿命天数，保留性状/生病/成长/留种位不变
+        int rabbit48 = 1080135681; // 0x40619001: keep=True, grow=100%, lifeDays=48, flag=1
+        int rabbit46 = AnimalStateMatch.ReplaceLegacyLifeDays(rabbit48, 46f);
+        CheckEqual((rabbit46 >> 17) & 0x3FF, 46, "AnimalLife_LegacyPack_LifeDays46");
+        CheckEqual(rabbit46 & ~(0x3FF << 17), rabbit48 & ~(0x3FF << 17), "AnimalLife_LegacyPack_PreservesOtherBits");
+        CheckEqual(AnimalStateMatch.ReplaceLegacyLifeDays(0, 46f), 0, "AnimalLife_LegacyPack_ZeroUntouched");
     }
 }

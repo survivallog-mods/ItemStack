@@ -28,14 +28,16 @@
 | `StackTableManager` | `ItemManager.StartBattle(1)`、`ItemManager.AddItem(22)` | Prefix | 进档全表刷写/还原 `Config_Item.StackLimit`，创建物品兜底与 5 秒自愈 |
 | `WeightHooks` | `ItemWeightRules.GetActualWeight(4)` | Prefix | 多次品线性算重 + 全量应用 `WeightRatio` |
 | `WeightHooks` | `ItemManager.UpdateOwnerBagWeight(4)`、`RemoveItemFromOwnerCache(3)`、`DetachItemFromOwnerCaches(2)`、`StartBattle(1)` | Prefix/Postfix/Finalizer | 精确同步 `BagComponent` / `BagStateComponent` 负重缓存，消除增量路径漂移 |
-| `StackMergeHooks` | `ItemManager.TryAddItemToBag(20)`、`FindStackableItem(7)`、`TryQuickMoveItem(5)`、`ExecuteMoveBag(6)` | Prefix/Finalizer | 接管拾取/入包/快捷转移/整包转移合堆，按 `CanMergeProps` 与 `ShelfLifeMath` 合并并按 `GetActualWeight` 计转移预算 |
+| `StackMergeHooks` | `ItemManager.TryAddItemToBag(20)`、`FindStackableItem(7)`、`TryQuickMoveItem(5)`、`ExecuteMoveBag(6)` | Prefix/Finalizer | 接管拾取/入包/快捷转移/整包转移合堆，按 `CanMergeProps`（含动物/蛋性状与状态一致判定）与 `ShelfLifeMath` 合并并按 `GetActualWeight` 计转移预算 |
+| `FurnitureQuickMove` | `ItemManager.OnQuickMoveItem(3)` | Prefix | 功能家具食槽/加工槽右键往里放或往出取时均按 1 个或 1 次单步转移（不影响普通储物箱整堆转移、材料架返回与批量放入） |
 | `StackDragSortHooks` | `ItemManager.FindMergeTarget(3)`、`TryMergeIntoOwner(2)`、`ExecuteSmartDrop(1)`、`ExecuteSwap(2)`、`MergeStacksForHub(1)` | Prefix/Finalizer | 拖拽合并 `CountStack` 与超额 `UseTimesMerge`、无人机中控台逻辑整理 |
 | `StackDragSortHooks` | 8 处非交易整理：`Reducer_Web_BackpackUI.Trigger_RA_Sort(1)`、`Cooking.Trigger_RA_SortBag(1)`、`ToolTable/Compressor/Shredder/DroneHub/GreenhouseBuild/HusbandryUpgrade.Trigger_RA_Sort(1)` | Prefix | 在 Redux 消费快照排格前于逻辑层完成合堆并 `SyncSingleBag` |
 | `ConsumerSafetyHooks` | `ItemManager.TryPreSplitForCooking(2)`、`WouldSplitForCooking(1)`、`UndoSplit(2)`、`ExecuteSmartDrop(1)`、`CookingQuickMoveCore(4)`、`Furniture.SettleCookingResult(2)`、`SettleHotPotResult(1)` | Prefix/Postfix/Finalizer | 堆叠食材上灶自动预拆 1 件与退回撤销，附旧档上灶堆叠结算兜底 |
 | `ConsumerSafetyHooks` | `Furniture.CollectBartendStock(0)`、`CostBartendIngredients(1)`、`ItemManager.ConsumeUseTimesByConfigId(3)` | Prefix/Postfix | 单次堆叠调酒按总件数计库存并精确扣件、不留僵尸堆 |
 | `ConsumerSafetyHooks` | `Furniture.OnCompressorStart(0)`、`ItemManager.ForceRemoveItem(1)` | Prefix/Finalizer | 压缩机遇 `ItemCount > 1` 逐件扣减，不毁整堆换 1 份产出 |
 | `ConsumerSafetyHooks` | `Furniture.TryFinishBrew(0)`、`ItemManager.ResolveConsumeReturnItems(3)` | Prefix/Postfix/Finalizer | 酿酒按实际消耗份数/合并瓶数等倍返还空瓶 |
-| `ConsumerSafetyHooks` | `TradeValueUses.Effective(4)` | Postfix | 多次品合并超额后按实际 `UseTimes` 计交易价，避免折损 |
+| `ConsumerSafetyHooks` | `ItemManager.UseItem(3)`、`TradeValueUses.Effective(4)` | Prefix/Finalizer/Postfix | 保护永久道具(`UseTimes=-1`)使用不误扣，多次品合并超额按实际 `UseTimes` 计交易价 |
+| `HusbandrySafetyHooks` | `Furniture.PutHusbandryItem(5)`、`PutAquariumFish(2)`、`TryRatCageMouseAdd(1)`、`ItemManager.CostItem(4)`、`Furniture.IsHusbandryIntact(1)`、`IsIntactLiveMouse(1)`、`Reducer_Web_Husbandry.IsIntactLive(1)`、`Reducer_Web_RatCage.IsIntactLiveMouse(2)`、`IsIntactLiveMouseById(2)`、`ItemManager.TryExpireHusbandryAnimal(3)` | Prefix/Postfix/Finalizer | 多次合并活体入笼/鱼缸/鼠笼原地扣 1 整只次数、剩余满 1 只即允许放入、过期变尸体保留实际总次数 |
 
 > 说明：`ItemManager.StartBattle(1)` 由 `StackTableManager` 与 `WeightHooks` 共挂；`ItemManager.ExecuteSmartDrop(1)` 由 `StackDragSortHooks` 与 `ConsumerSafetyHooks` 共挂；饲料机经基线反汇编确认原生等比结算安全，无需打补丁。
 
@@ -44,21 +46,24 @@
 | 文件 | 职责 |
 |---|---|
 | `ItemStackPlugin.cs` | 入口：GUID、绑定配置、安装 5 组 Harmony 钩子、挂载 Ticker、启动 `WelcomeTip` |
-| `ItemStackConfig.cs` | 9 个 BepInEx 配置项绑定、范围/下拉校验、双快捷键冲突退让与线程安全快照 |
+| `ItemStackConfig.cs` | 11 个 BepInEx 配置项绑定、范围/下拉校验、双快捷键冲突退让与线程安全快照 |
 | `StackSettings.cs` | 不可变配置快照值类型与 `PerishableLifeRule` 枚举（纯 C#，可离线单测） |
 | `StackEligibility.cs` | 单源物品准入分类（`Excluded` / `CountStack` / `UseTimesMerge`）与 4800g 上限公式（纯 C#） |
 | `ShelfLifeMath.cs` | 4 种易腐品保质期策略与 `TimeScale` 归一化重算数学核心（纯 C#） |
 | `WeightMath.cs` | 多次品线性算重与 `WeightRatio` 放缩纯算法（纯 C#） |
 | `SplitMath.cs` | 拆数量 / 拆次数合法性与双方 `MaxUseTimes` 规划纯算法（纯 C#） |
+| `AnimalStateMatch.cs` | 动物/蛋按性状/生病/成长/品种归并键、整只满次与入笼扣减规划纯算法（纯 C#） |
 | `StackTableManager.cs` | `Config_Item.StackLimit` 刷写、原值缓存、还原与 `StartBattle`/`AddItem` 钩子 |
 | `WeightHooks.cs` | `GetActualWeight` 接管、`BagComponent`/`BagStateComponent` 负重同步与热更全容器刷新 |
-| `StackMergeHelper.cs` | 保护容器判定、属性兼容校验 `CanMergeProps`、保质期写回、逻辑层全容器整理 `ConsolidateOwner` |
+| `StackMergeHelper.cs` | 保护容器判定、属性兼容校验 `CanMergeProps`、动物状态比对、保质期写回、逻辑层全容器整理 `ConsolidateOwner` |
 | `StackMergeOps.cs` | 数量/次数转移原语、负重预算二分裁剪、跨容器门控与光标命中工具 |
 | `StackMergeHooks.cs` | 入包 `TryAddItemToBag`、`FindStackableItem`、快捷转移 `TryQuickMoveItem`、整包转移 `ExecuteMoveBag` 补丁 |
+| `FurnitureQuickMove.cs` | 功能家具右键移入单次移 1 个/1 次（食槽/加工槽，自动同步容器 `TimeScale`） |
 | `StackDragSortHooks.cs` | 拖拽合并 `FindMergeTarget`/`TryMergeIntoOwner`/`ExecuteSmartDrop`/`ExecuteSwap`、中控台与 8 处整理补丁 |
-| `ConsumerSafetyHooks.cs` | 烹饪/火锅、调酒、压缩机、酿酒返瓶、多次品交易定价 5 处消费安全补丁 |
-| `SplitService.cs` | 主线程拆分执行器：`TryFindStackSplitPos` + 22 参 `AddItem`（`ownStack: true` + 防回吸）+ 源件扣减与负重/UI 同步 |
-| `SplitUiBridge.cs` | WebView 脚本拼接注入与重建检测、C# 快捷键轮询、焦点守卫看门狗与 `poll()` 主线程队列消费 |
+| `ConsumerSafetyHooks.cs` | 烹饪/火锅、调酒、压缩机、酿酒返瓶、永久道具防误扣、多次品交易定价 6 处消费安全补丁 |
+| `HusbandrySafetyHooks.cs` | 多次合并活体入笼/鱼缸/鼠笼原地扣 1 整只、完整度放行与过期变尸体保次数补丁 |
+| `SplitService.cs` | 主线程拆分执行器：`TryFindStackSplitPos` + 22 参 `AddItem`（`ownStack: true` + 防回吸）+ 源件扣减、家具页弹窗数据构建与全视图刷新 |
+| `SplitUiBridge.cs` | WebView 脚本拼接注入、全带背包家具页检测、C# 快捷键轮询、焦点守卫看门狗与 `poll()` 主线程队列消费 |
 | `ItemStackTicker.cs` | 挂载 `DontDestroyOnLoad` MonoBehaviour，主线程消费配置热更脏标记与驱动 `SplitUiBridge.Tick` |
 | `ItemStackTrace.cs` | UTF-8 无 BOM 自证追踪写入 `BepInEx\ItemStack_trace.txt` |
 | `itemstack.split.js` | 内嵌前端核心脚本：背包 iframe 绑定、悬停识别、中键捕获与 `poll()` 协议 |
@@ -79,7 +84,9 @@
 | `Stack.WeightRatio` | `1.0` | `0.0 ~ 4.0` | 负重比例（`1.0` 原重、`0.5` 减半、`0.0` 零负重），改完即时重算所有已加载容器并刷 UI |
 | `Advanced.AllowMultiUseMerge` | `false` | `true` / `false` | 允许合并多次使用物品（累加 `UseTimes` 并抬高 `MaxUseTimes`，不叠件数） |
 | `Advanced.AllowPerishableStack` | `false` | `true` / `false` | 允许合并有保质期的易腐品（关闭时易腐品按官方规则） |
-| `Advanced.PerishableLifeRule` | `WeightedAverage` | `WeightedAverage` / `Shortest` / `Longest` / `Within1Day` | 易腐品合并后的保质期策略（仅在 `AllowPerishableStack = true` 时于面板显示） |
+| `Advanced.PerishableLifeRule` | `加权平均` | `加权平均` / `取最短` / `取最长` / `相差1天内合并` | 易腐品合并后的保质期策略（仅在 `AllowPerishableStack = true` 时于面板显示） |
+| `Advanced.AllowAnimalStateMerge` | `false` | `true` / `false` | 允许合并不同寿命/血统但性状与状态一致的养殖动物与蛋（仍受易腐品与多次使用物品开关制约） |
+| `Advanced.AnimalLifeRule` | `加权平均` | `加权平均` / `取最短` / `取最长` | 养殖动物合并后的养殖寿命天数计算策略（仅在 `AllowAnimalStateMerge = true` 时于面板显示） |
 | `Split.SplitOneKey` | `Mouse2` | `Mouse2` / `J` / `K` / `U` / `I` / `O` / `P` / `Y` / `None` | 点一次拆 1 个/次的快捷键（与弹窗键重复且非 `None` 时自动退让为 `None`） |
 | `Split.SplitPopupKey` | `K` | `K` / `Mouse2` / `J` / `U` / `I` / `O` / `P` / `Y` / `None` | 弹出拆分数量选择框的快捷键（冲突时弹窗优先） |
 

@@ -29,7 +29,8 @@ internal static class StackMergeOps
     }
 
     internal static bool TransferCountStack(
-        ItemManager im, ItemData src, ItemData dst, Config_Item cfg, int xfer, float nowHours, PerishableLifeRule rule)
+        ItemManager im, ItemData src, ItemData dst, Config_Item cfg, int xfer,
+        float nowHours, PerishableLifeRule rule, AnimalLifeRule animalRule)
     {
         if (im == null || src == null || dst == null || xfer <= 0 || src.ItemCount <= 0) return false;
         xfer = Math.Min(xfer, src.ItemCount);
@@ -39,6 +40,7 @@ internal static class StackMergeOps
         var srcSample = StackMergeHelper.SampleOf(src);
 
         StackMergeHelper.ApplyMergedShelfLife(dst, oldDst, in srcSample, xfer, cfg, nowHours, rule);
+        StackMergeHelper.ApplyMergedAnimalLife(dst, oldDst, src.AnimalState, xfer, cfg, animalRule);
         im.IncreaseItemCount(dst, xfer);
         StackMergeHelper.NotifyItemUpdated(dst);
 
@@ -49,7 +51,8 @@ internal static class StackMergeOps
     }
 
     internal static bool TransferUseTimes(
-        ItemManager im, ItemData src, ItemData dst, Config_Item cfg, int xfer, float nowHours, PerishableLifeRule rule)
+        ItemManager im, ItemData src, ItemData dst, Config_Item cfg, int xfer,
+        float nowHours, PerishableLifeRule rule, AnimalLifeRule animalRule)
     {
         if (im == null || src == null || dst == null || xfer <= 0 || src.UseTimes <= 0) return false;
         xfer = Math.Min(xfer, src.UseTimes);
@@ -60,6 +63,7 @@ internal static class StackMergeOps
         var srcSample = StackMergeHelper.SampleOf(src);
 
         StackMergeHelper.ApplyMergedShelfLife(dst, oldDstUses, in srcSample, xfer, cfg, nowHours, rule);
+        StackMergeHelper.ApplyMergedAnimalLife(dst, oldDstUses, src.AnimalState, xfer, cfg, animalRule);
         int newDstUses = dst.UseTimes + xfer;
         dst.MaxUseTimes = Math.Max(Math.Max(cfg.UseTimes, dst.MaxUseTimes), newDstUses);
         if (xfer >= src.UseTimes && !src.NoPackage) dst.NoPackage = false;
@@ -169,8 +173,8 @@ internal static class StackMergeOps
             }
             if (xfer <= 0) continue;
 
-            if (isUseTimes) TransferUseTimes(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule);
-            else TransferCountStack(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule);
+            if (isUseTimes) TransferUseTimes(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule, s.AnimalLifeRule);
+            else TransferCountStack(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule, s.AnimalLifeRule);
             movedAny = true;
         }
         return movedAny;

@@ -14,8 +14,15 @@ internal static class ItemStackConfig
     internal static ConfigEntry<bool> AllowMultiUseMerge { get; private set; }
     internal static ConfigEntry<bool> AllowPerishableStack { get; private set; }
     internal static ConfigEntry<string> PerishableLifeRule { get; private set; }
+    internal static ConfigEntry<bool> AllowAnimalStateMerge { get; private set; }
+    internal static ConfigEntry<string> AnimalLifeRule { get; private set; }
     internal static ConfigEntry<string> SplitOneKey { get; private set; }
     internal static ConfigEntry<string> SplitPopupKey { get; private set; }
+
+    private const string LifeRuleWeightedAverage = "加权平均";
+    private const string LifeRuleShortest = "取最短";
+    private const string LifeRuleLongest = "取最长";
+    private const string LifeRuleWithin1Day = "相差1天内合并";
 
     private static string _warnedConflictKey;
 
@@ -64,10 +71,31 @@ internal static class ItemStackConfig
         PerishableLifeRule = config.Bind(
             "Advanced",
             "PerishableLifeRule",
-            "WeightedAverage",
+            LifeRuleWeightedAverage,
             new ConfigDescription(
                 "易腐品合并后的保质期计算策略。",
-                new AcceptableValueList<string>("WeightedAverage", "Shortest", "Longest", "Within1Day")));
+                new AcceptableValueList<string>(
+                    LifeRuleWeightedAverage,
+                    LifeRuleShortest,
+                    LifeRuleLongest,
+                    LifeRuleWithin1Day)));
+
+        AllowAnimalStateMerge = config.Bind(
+            "Advanced",
+            "AllowAnimalStateMerge",
+            false,
+            "允许合并不同寿命/血统但性状与状态一致的养殖动物与蛋（仍受易腐品与多次使用物品开关制约）。");
+
+        AnimalLifeRule = config.Bind(
+            "Advanced",
+            "AnimalLifeRule",
+            LifeRuleWeightedAverage,
+            new ConfigDescription(
+                "养殖动物合并后的养殖寿命天数计算策略。",
+                new AcceptableValueList<string>(
+                    LifeRuleWeightedAverage,
+                    LifeRuleShortest,
+                    LifeRuleLongest)));
 
         SplitOneKey = config.Bind(
             "Split",
@@ -115,14 +143,36 @@ internal static class ItemStackConfig
             allowMultiUseMerge: AllowMultiUseMerge.Value,
             allowPerishableStack: AllowPerishableStack.Value,
             perishableLifeRule: ParseLifeRule(PerishableLifeRule.Value),
+            allowAnimalStateMerge: AllowAnimalStateMerge.Value,
+            animalLifeRule: ParseAnimalLifeRule(AnimalLifeRule.Value),
             splitOneKey: rawOne,
             splitPopupKey: rawPopup);
     }
 
     private static LifeRule ParseLifeRule(string raw)
     {
-        return Enum.TryParse<LifeRule>(raw, ignoreCase: true, out var parsed)
-            ? parsed
-            : LifeRule.WeightedAverage;
+        return raw?.Trim() switch
+        {
+            LifeRuleWeightedAverage => LifeRule.WeightedAverage,
+            LifeRuleShortest => LifeRule.Shortest,
+            LifeRuleLongest => LifeRule.Longest,
+            LifeRuleWithin1Day => LifeRule.Within1Day,
+            _ => Enum.TryParse<LifeRule>(raw, ignoreCase: true, out var parsed)
+                ? parsed
+                : LifeRule.WeightedAverage
+        };
+    }
+
+    private static AnimalLifeRule ParseAnimalLifeRule(string raw)
+    {
+        return raw?.Trim() switch
+        {
+            LifeRuleWeightedAverage => SurvivalLog.ItemStack.AnimalLifeRule.WeightedAverage,
+            LifeRuleShortest => SurvivalLog.ItemStack.AnimalLifeRule.Shortest,
+            LifeRuleLongest => SurvivalLog.ItemStack.AnimalLifeRule.Longest,
+            _ => Enum.TryParse<AnimalLifeRule>(raw, ignoreCase: true, out var parsed)
+                ? parsed
+                : SurvivalLog.ItemStack.AnimalLifeRule.WeightedAverage
+        };
     }
 }

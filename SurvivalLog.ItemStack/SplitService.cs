@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using GameCore.HotUpdate;
 using GameCore.HotUpdate.Battle.Logic;
 using GameCore.HotUpdate.ReduxUI;
@@ -31,7 +32,7 @@ internal static class SplitService
                 return false;
 
             long ownerId = src.OwnerId;
-            if (StackMergeHelper.IsProtectedContainer(im, ownerId))
+            if (StackMergeHelper.IsProtectedContainer(im, ownerId) || ItemManager.IsLockedBagOwner(ownerId))
                 return false;
 
             var cfg = cm.Get_Config_Item(src.ItemConfigId);
@@ -120,6 +121,7 @@ internal static class SplitService
             StackMergeHelper.NotifyItemUpdated(src);
             StackMergeHelper.NotifyItemUpdated(newItem);
             im.SyncSingleBag(ownerId);
+            TryRefreshAllBagViews();
             return true;
         }
         catch (Exception e)
@@ -165,7 +167,61 @@ internal static class SplitService
             && !StackEligibility.IsExcludedCategory(cfg.Category);
     }
 
-    private static void PopBagNoSpace()
+    internal static string TryBuildModalInfoJson(long itemId)
+    {
+        try
+        {
+            if (itemId <= 0) return null;
+            var s = ItemStackConfig.Snapshot();
+            if (!s.Enabled) return null;
+
+            var im = StackMergeHelper.World()?._ItemManager;
+            var cm = StackTableManager.Cm();
+            if (im?.Cache == null || cm == null) return null;
+            if (!im.Cache.TryGetValue(itemId, out var src) || src == null) return null;
+            if (StackMergeHelper.IsProtectedContainer(im, src.OwnerId) || ItemManager.IsLockedBagOwner(src.OwnerId)) return null;
+
+            var cfg = cm.Get_Config_Item(src.ItemConfigId);
+            if (cfg == null) return null;
+
+            string name = !string.IsNullOrEmpty(cfg.ItemName_Local)
+                ? cfg.ItemName_Local
+                : (!string.IsNullOrEmpty(cfg.ItemName) ? cfg.ItemName : "物品");
+
+            if (src.ItemCount > 1)
+            {
+                return JsonSerializer.Serialize(new
+                {
+                    itemId = src.InstanceId,
+                    cfgId = cfg.ID,
+                    name,
+                    isUseTimes = false,
+                    total = src.ItemCount,
+                    unit = "个",
+                    singleUses = 0
+                });
+            }
+
+            if (s.AllowMultiUseMerge && src.ItemCount == 1 && src.UseTimes > 1
+                && !src.IsInfiniteUse && IsUseTimesSplittable(cfg))
+            {
+                return JsonSerializer.Serialize(new
+                {
+                    itemId = src.InstanceId,
+                    cfgId = cfg.ID,
+                    name,
+                    isUseTimes = true,
+                    total = src.UseTimes,
+                    unit = "次",
+                    singleUses = cfg.UseTimes
+                });
+            }
+            return null;
+        }
+        catch { return null; }
+    }
+
+    internal static void PopBagNoSpace()
     {
         try
         {
@@ -175,5 +231,11 @@ internal static class SplitService
         catch
         {
         }
+    }
+
+    private static void TryRefreshAllBagViews()
+    {
+        try { Ac_Item_RefreshAllBagViews.SendAction(); }
+        catch { }
     }
 }

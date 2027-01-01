@@ -177,7 +177,9 @@ internal static class StackMergeHooks
             if (xfer <= 0) continue;
 
             int oldW = hasBurden ? ItemWeightRules.GetActualWeight(cfg, dst.ItemCount, dst.UseTimes, dst.InstanceWeight) : 0;
-            StackMergeHelper.ApplyMergedShelfLife(dst, Math.Max(1, dst.ItemCount), in srcSample, xfer, cfg, nowHours, s.PerishableLifeRule);
+            int oldDstCount = Math.Max(1, dst.ItemCount);
+            StackMergeHelper.ApplyMergedShelfLife(dst, oldDstCount, in srcSample, xfer, cfg, nowHours, s.PerishableLifeRule);
+            StackMergeHelper.ApplyMergedAnimalLife(dst, oldDstCount, srcProps.AnimalState, xfer, cfg, s.AnimalLifeRule);
             im.IncreaseItemCount(dst, xfer);
             StackMergeHelper.NotifyItemUpdated(dst);
 
@@ -234,7 +236,9 @@ internal static class StackMergeHooks
             int want = (int)Math.Min(left, space);
             if (want <= 0) continue;
 
-            StackMergeHelper.ApplyMergedShelfLife(dst, Math.Max(1, dst.UseTimes), in srcSample, want, cfg, nowHours, s.PerishableLifeRule);
+            int oldDstUses = Math.Max(1, dst.UseTimes);
+            StackMergeHelper.ApplyMergedShelfLife(dst, oldDstUses, in srcSample, want, cfg, nowHours, s.PerishableLifeRule);
+            StackMergeHelper.ApplyMergedAnimalLife(dst, oldDstUses, srcProps.AnimalState, want, cfg, s.AnimalLifeRule);
             int newUses = dst.UseTimes + want;
             dst.MaxUseTimes = Math.Max(Math.Max(cfg.UseTimes, dst.MaxUseTimes), newUses);
             if (packagesToTransfer > 0 && dst.NoPackage)
@@ -296,7 +300,8 @@ internal static class StackMergeHooks
                 var dst = kv.Value;
                 if (dst == null || dst.ItemConfigId != __1 || dst.ItemCount <= 0 || dst.ItemCount >= cap) continue;
                 if (dst.Locked || dst.InstanceWeight != 0 || (dst.IsInfiniteUse && cfg.UseTimes >= 0)) continue;
-                if (dst.Polluted != __3 || dst.Soaked != __6 || dst.AnimalState != __5) continue;
+                if (dst.Polluted != __3 || dst.Soaked != __6
+                    || !StackMergeHelper.AreAnimalStatesCompatible(__1, __5, dst.AnimalState, s.AllowAnimalStateMerge)) continue;
                 if (__2 != null && !__2.Invoke(dst)) continue;
                 __result = dst;
                 return false;

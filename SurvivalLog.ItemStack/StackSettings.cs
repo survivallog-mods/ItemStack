@@ -10,6 +10,13 @@ public enum PerishableLifeRule
     Within1Day
 }
 
+public enum AnimalLifeRule
+{
+    WeightedAverage,
+    Shortest,
+    Longest
+}
+
 public readonly struct StackSettings
 {
     public readonly bool Enabled;
@@ -19,6 +26,8 @@ public readonly struct StackSettings
     public readonly bool AllowMultiUseMerge;
     public readonly bool AllowPerishableStack;
     public readonly PerishableLifeRule PerishableLifeRule;
+    public readonly bool AllowAnimalStateMerge;
+    public readonly AnimalLifeRule AnimalLifeRule;
     public readonly string SplitOneKey;
     public readonly string SplitPopupKey;
 
@@ -32,6 +41,8 @@ public readonly struct StackSettings
         bool allowMultiUseMerge = false,
         bool allowPerishableStack = false,
         PerishableLifeRule perishableLifeRule = PerishableLifeRule.WeightedAverage,
+        bool allowAnimalStateMerge = false,
+        AnimalLifeRule animalLifeRule = AnimalLifeRule.WeightedAverage,
         string splitOneKey = "Mouse2",
         string splitPopupKey = "K")
     {
@@ -42,6 +53,8 @@ public readonly struct StackSettings
         AllowMultiUseMerge = allowMultiUseMerge;
         AllowPerishableStack = allowPerishableStack;
         PerishableLifeRule = perishableLifeRule;
+        AllowAnimalStateMerge = allowAnimalStateMerge;
+        AnimalLifeRule = animalLifeRule;
         SplitPopupKey = string.IsNullOrEmpty(splitPopupKey) ? "None" : splitPopupKey;
         var rawOne = string.IsNullOrEmpty(splitOneKey) ? "None" : splitOneKey;
         SplitOneKey = IsKeyConflict(rawOne, SplitPopupKey) ? "None" : rawOne;

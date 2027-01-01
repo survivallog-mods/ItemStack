@@ -215,7 +215,7 @@ internal static class StackDragSortHooks
             }
             if (xfer <= 0) { __result = false; return false; }
 
-            StackMergeOps.TransferUseTimes(__instance, src, dst, cfg, xfer, StackMergeHelper.GetNowHours(), s.PerishableLifeRule);
+            StackMergeOps.TransferUseTimes(__instance, src, dst, cfg, xfer, StackMergeHelper.GetNowHours(), s.PerishableLifeRule, s.AnimalLifeRule);
             __result = true;
             return false;
         }
@@ -377,7 +377,7 @@ internal static class StackDragSortHooks
         }
         if (xfer <= 0) return false;
 
-        StackMergeOps.TransferCountStack(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule);
+        StackMergeOps.TransferCountStack(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule, s.AnimalLifeRule);
         WeightHooks.SyncOwnerWeightCache(im, fromOwnerId);
         if (fromOwnerId != toOwnerId) WeightHooks.SyncOwnerWeightCache(im, toOwnerId);
         im.SyncBothBags(fromOwnerId, toOwnerId);

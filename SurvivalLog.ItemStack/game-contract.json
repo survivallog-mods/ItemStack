@@ -8,6 +8,14 @@
     "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.SettleCookingResult",
     "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.SettleHotPotResult",
     "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.TryFinishBrew",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.PutHusbandryItem",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.PutAquariumFish",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.TryRatCageMouseAdd",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.IsHusbandryIntact",
+    "hooks:GameCore.HotUpdate.Battle.Logic.Furniture.IsIntactLiveMouse",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_Husbandry.IsIntactLive",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_RatCage.IsIntactLiveMouse",
+    "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_RatCage.IsIntactLiveMouseById",
     "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_BackpackUI.Trigger_RA_Sort",
     "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_Compressor.Trigger_RA_Sort",
     "hooks:GameCore.HotUpdate.ReduxUI.Reducer_Web_Cooking.Trigger_RA_SortBag",
@@ -55,7 +63,18 @@
     { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "TryFinishBrew", "kind": "harmony", "sig": "()", "why": "酿酒完成记录多瓶数量以补发空瓶" },
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "ResolveConsumeReturnItems", "kind": "harmony", "sig": "(int,long,bool)", "why": "酿酒消耗返还物按实际瓶数补发" },
     { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "UseItem", "kind": "harmony", "sig": "(long,long,bool)", "why": "永久使用道具(UseTimes=-1)堆叠后使用期间维持原版不扣件分支" },
-    { "type": "GameCore.HotUpdate.StrangerTrade.TradeValueUses", "member": "Effective", "kind": "harmony", "sig": "(Config_Item,int,int,Nullable<float>)", "ret": "float", "static": true, "why": "多次品合并超原上限时按实际次数缩放交易价值" }
+    { "type": "GameCore.HotUpdate.StrangerTrade.TradeValueUses", "member": "Effective", "kind": "harmony", "sig": "(Config_Item,int,int,Nullable<float>)", "ret": "float", "static": true, "why": "多次品合并超原上限时按实际次数缩放交易价值" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "OnQuickMoveItem", "kind": "harmony", "sig": "(long,long,long)", "why": "功能家具页面右键往里放或往出取时均按 1 个或 1 次单步转移" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "PutHusbandryItem", "kind": "harmony", "sig": "(long,long,int,int,bool)", "why": "标记养殖笼活体放入窗口保护多次活体原地扣 1 整只" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "PutAquariumFish", "kind": "harmony", "sig": "(AquariumComponent,long)", "why": "标记鱼缸放鱼窗口保护多次活体原地扣 1 整只" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "TryRatCageMouseAdd", "kind": "harmony", "sig": "(long)", "ret": "bool", "why": "标记鼠笼放鼠窗口保护多次活体原地扣 1 整只" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "CostItem", "kind": "harmony", "sig": "(long,long,int,bool)", "why": "养殖/鱼缸/鼠笼放入多次合并活体时原地扣减 1 整只次数不删整格" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "IsHusbandryIntact", "kind": "harmony", "sig": "(ItemData)", "ret": "bool", "static": true, "why": "合并后的多次活体剩余次数达到 1 整只满次时视为可放入" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "IsIntactLiveMouse", "kind": "harmony", "sig": "(ItemData)", "ret": "bool", "why": "合并后的多次活鼠剩余次数达到 1 整只满次时视为可放入" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_Husbandry", "member": "IsIntactLive", "kind": "harmony", "sig": "(Data_Item)", "ret": "bool", "static": true, "why": "养殖面板前端列表同步放行剩余次数满足 1 整只的合并活体" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_RatCage", "member": "IsIntactLiveMouse", "kind": "harmony", "sig": "(Data_Item,Config_Item)", "ret": "bool", "static": true, "why": "鼠笼面板前端同步放行剩余次数满足 1 整只的合并活鼠" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_RatCage", "member": "IsIntactLiveMouseById", "kind": "harmony", "sig": "(State_Data_Item,long)", "ret": "bool", "static": true, "why": "鼠笼按 ID 校验同步放行剩余次数满足 1 整只的合并活鼠" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.ItemManager", "member": "TryExpireHusbandryAnimal", "kind": "harmony", "sig": "(ItemData,Config_Item,int)", "ret": "bool", "why": "合并后的多次活体过期转为尸体时保留实际总使用次数不被截断" }
   ],
   "events": [
     { "kind": "notify", "name": "EnumNotify_ItemBag.AddOrNotifyItem", "value": 3002, "why": "合并/拆分后推送单件物品 DTO 刷新" },
@@ -85,8 +104,9 @@
   "chains": [
     "ItemManager.StartBattle/AddItem -> StackTableManager -> Config_Item.StackLimit 改写与还原",
     "ItemWeightRules.GetActualWeight + UpdateOwnerBagWeight/RemoveItemFromOwnerCache/DetachItemFromOwnerCaches -> WeightHooks 负重同步",
-    "TryAddItemToBag/FindStackableItem/TryQuickMoveItem/ExecuteMoveBag/ExecuteSmartDrop/ExecuteSwap/Trigger_RA_Sort* -> 合并与保质加权",
-    "ConsumerSafetyHooks(烹饪/火锅/调酒/压缩机/酿酒/交易) -> 保护堆叠不被整堆吞没并正确返还空瓶与定价",
-    "SplitUiBridge.Tick -> Root window.__ITEMSTACK__.poll() -> SetKeyboardEnabled + HotKey/Camera 通知 -> SplitService.ExecuteSplit"
+    "TryAddItemToBag/FindStackableItem/TryQuickMoveItem/ExecuteMoveBag/ExecuteSmartDrop/ExecuteSwap/Trigger_RA_Sort* -> 合并与保质加权（动物按性状与状态一致合堆）",
+    "ItemManager.OnQuickMoveItem -> FurnitureQuickMove -> 功能家具食槽/加工槽右键单次移 1 个或 1 次",
+    "ConsumerSafetyHooks + HusbandrySafetyHooks -> 烹饪/火锅/调酒/压缩机/酿酒/交易与活体入笼原地扣 1 只、过期变尸体保留总次数",
+    "SplitUiBridge.Tick -> Root window.__ITEMSTACK__.poll() -> 全家具带背包页通用中键拆 1 / 弹窗拆 N -> SplitService.ExecuteSplit"
   ]
 }

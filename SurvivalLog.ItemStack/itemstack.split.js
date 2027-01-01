@@ -4,6 +4,12 @@
 
     var CELL = 56;
     var PAD = 3;
+    var SKIP_FRAMES = {
+        CoreUI0: 1, CoreUI1: 1, MainUI: 1, Minimap: 1, MinimapFull: 1,
+        ModManager: 1, ItemDetailPopup: 1, TipsPopup: 1, ConfirmDialog: 1,
+        PopText: 1, Trade: 1, TradeUI: 1, Shop: 1, ShopUI: 1,
+        HusbandryManual: 1, Codex: 1, Aquarium: 1, ActionEcho: 1
+    };
 
     var cfg = {
         enabled: true,
@@ -14,6 +20,7 @@
     };
 
     var cmds = [];
+    var boundPage = null;
     var boundDoc = null;
     var boundWin = null;
     var hoverEl = null;
@@ -31,12 +38,19 @@
     function isFrameVisible(frame) {
         if (!frame) return false;
         if (frame.style.display === 'none' || frame.style.visibility === 'hidden') return false;
+        try {
+            var cs = window.getComputedStyle(frame);
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+        } catch (e) { }
         return true;
     }
 
-    function isTradeVisible() {
-        var tf = document.getElementById('Trade') || document.getElementById('TradeUI');
-        return isFrameVisible(tf);
+    function isBlockedOverlayVisible() {
+        var ids = ['Trade', 'TradeUI', 'Shop', 'ShopUI'];
+        for (var i = 0; i < ids.length; i++) {
+            if (isFrameVisible(document.getElementById(ids[i]))) return true;
+        }
+        return false;
     }
 
     function findBackpack() {
@@ -50,19 +64,60 @@
             var comp = app && app._vnode && app._vnode.component;
             var su = comp && comp.setupState;
             if (!su || !su.bagA) return null;
-            return { frame: frame, doc: doc, win: win, app: app, su: su };
+            return { frame: frame, doc: doc, win: win, app: app, su: su, isBackpack: true };
         } catch (e) {
             return null;
         }
     }
 
-    function isBusy(su) {
+    function findActivePage() {
+        if (isBlockedOverlayVisible()) return null;
+        var bp = findBackpack();
+        if (bp) return bp;
+
+        var host = document.getElementById('iframe-container');
+        if (!host) return null;
+        var frames = host.querySelectorAll('iframe');
+        for (var i = frames.length - 1; i >= 0; i--) {
+            var frame = frames[i];
+            if (!frame || SKIP_FRAMES[frame.id] || !isFrameVisible(frame)) continue;
+            try {
+                var doc = frame.contentDocument;
+                var win = frame.contentWindow;
+                if (!doc || !win || !doc.body) continue;
+                if (!doc.querySelector('.slot')) continue;
+                return {
+                    frame: frame,
+                    doc: doc,
+                    win: win,
+                    app: doc.getElementById('app') || doc.body,
+                    su: null,
+                    isBackpack: false
+                };
+            } catch (e) { }
+        }
+        return null;
+    }
+
+    function isBusy(p) {
+        if (!p || isBlockedOverlayVisible()) return true;
+        if (!p.isBackpack) return false;
+        var su = p.su;
         if (!su) return true;
-        if (isTradeVisible()) return true;
         if (su.dragState && su.dragState.draggingId !== -1) return true;
         if (refVal(su.sprayMode) || refVal(su.wipeMode)) return true;
         if (refVal(su.renaming) || refVal(su.tagPickerOpen)) return true;
         return false;
+    }
+
+    function isBagItemEl(p, el) {
+        if (!p || !el || !el.isConnected) return false;
+        if (el.classList.contains('dragging') || el.classList.contains('drag-ghost')) return false;
+        if (p.isBackpack) return !!el.closest('.grid-container');
+        var id = parseInt(el.id, 10);
+        if (!(id > 0)) return false;
+        var par = el.parentElement;
+        return !!(par && par.querySelector('.slot'));
     }
 
     function findLiveItemById(su, id) {
@@ -79,8 +134,7 @@
     }
 
     function resolveItemFromEl(p, itemEl) {
-        if (!p || !itemEl || !itemEl.isConnected) return null;
-        if (itemEl.classList.contains('dragging') || itemEl.classList.contains('drag-ghost')) return null;
+        if (!p || !p.isBackpack || !isBagItemEl(p, itemEl)) return null;
         var gridEl = itemEl.closest('.grid-container');
         if (!gridEl) return null;
 
@@ -118,20 +172,6 @@
         return null;
     }
 
-    function getHoveredItem(p) {
-        if (!p || isBusy(p.su)) return null;
-        var ts = p.su.tooltipState;
-        if (ts && ts.visible && ts.item && ts.item.id > 0) {
-            var live = findLiveItemById(p.su, ts.item.id);
-            if (live) return live;
-        }
-        if (hoverEl && hoverEl.isConnected) {
-            var byEl = resolveItemFromEl(p, hoverEl);
-            if (byEl) return byEl;
-        }
-        return null;
-    }
-
     function getSplitInfo(item) {
         if (!item || !(item.id > 0)) return null;
         var cnt = item.count | 0;
@@ -159,6 +199,59 @@
                 unit: '次',
                 singleUses: singleUses
             };
+        }
+        return null;
+    }
+
+    function parseDomSplitTarget(p, el) {
+        if (!isBagItemEl(p, el)) return null;
+        var id = parseInt(el.id, 10);
+        if (!(id > 0)) return null;
+
+        var cntEl = el.querySelector('.item-count');
+        if (cntEl) {
+            var cntMatch = /(\d+)/.exec(cntEl.textContent || '');
+            if (cntMatch && parseInt(cntMatch[1], 10) > 1) {
+                return { itemId: id, info: null };
+            }
+        }
+        if (cfg.allowMultiUse) {
+            var useEl = el.querySelector('.item-use');
+            if (useEl) {
+                var useMatch = /(\d+)\s*\//.exec(useEl.textContent || '');
+                if (useMatch && parseInt(useMatch[1], 10) > 1) {
+                    return { itemId: id, info: null };
+                }
+            }
+        }
+        return null;
+    }
+
+    function resolveTarget(p, el) {
+        if (!p || isBusy(p)) return null;
+        if (p.isBackpack) {
+            var item = el ? resolveItemFromEl(p, el) : null;
+            if (!item && p.su.tooltipState && p.su.tooltipState.visible && p.su.tooltipState.item) {
+                item = findLiveItemById(p.su, p.su.tooltipState.item.id);
+            }
+            var info = getSplitInfo(item);
+            return info ? { itemId: info.itemId, info: info } : null;
+        }
+        return el ? parseDomSplitTarget(p, el) : null;
+    }
+
+    function getHoveredTarget(p) {
+        if (!p || isBusy(p)) return null;
+        if (p.isBackpack) {
+            var ts = p.su.tooltipState;
+            if (ts && ts.visible && ts.item && ts.item.id > 0) {
+                var live = findLiveItemById(p.su, ts.item.id);
+                var tsInfo = getSplitInfo(live);
+                if (tsInfo) return { itemId: tsInfo.itemId, info: tsInfo };
+            }
+        }
+        if (hoverEl && hoverEl.isConnected) {
+            return resolveTarget(p, hoverEl);
         }
         return null;
     }
@@ -194,16 +287,23 @@
         });
     }
 
+    function requestModal(p, target) {
+        if (!p || !target) return false;
+        if (target.info) return openModalFor(p, target.info);
+        enqueue({ op: 'modalInfo', itemId: target.itemId });
+        return true;
+    }
+
     function onDocMouseOver(e) {
-        if (isModalOpen()) return;
+        if (isModalOpen() || !boundPage) return;
         var el = e.target && e.target.closest ? e.target.closest('.item') : null;
-        hoverEl = (el && el.closest('.grid-container')) ? el : null;
+        hoverEl = isBagItemEl(boundPage, el) ? el : null;
     }
 
     function onDocMouseMove(e) {
-        if (isModalOpen() || hoverEl) return;
+        if (isModalOpen() || hoverEl || !boundPage) return;
         var el = e.target && e.target.closest ? e.target.closest('.item') : null;
-        if (el && el.closest('.grid-container')) hoverEl = el;
+        if (isBagItemEl(boundPage, el)) hoverEl = el;
     }
 
     function onDocMouseLeave() {
@@ -215,35 +315,31 @@
         if (!cfg.enabled || isModalOpen()) return;
         if (!cfg.splitOneIsMiddle && !cfg.splitPopupIsMiddle) return;
 
-        var p = findBackpack();
-        if (!p || isBusy(p.su)) return;
+        var p = findActivePage();
+        if (!p || isBusy(p)) return;
 
         var el = e.target && e.target.closest ? e.target.closest('.item') : null;
-        if (!el || !el.closest('.grid-container')) return;
+        if (!isBagItemEl(p, el)) return;
         hoverEl = el;
 
-        var item = resolveItemFromEl(p, el);
-        if (!item && p.su.tooltipState && p.su.tooltipState.visible && p.su.tooltipState.item) {
-            item = findLiveItemById(p.su, p.su.tooltipState.item.id);
-        }
-        var info = getSplitInfo(item);
-        if (!info) return;
+        var target = resolveTarget(p, el);
+        if (!target) return;
 
         e.preventDefault();
         e.stopPropagation();
 
         if (cfg.splitPopupIsMiddle) {
-            openModalFor(p, info);
+            requestModal(p, target);
         } else if (cfg.splitOneIsMiddle) {
-            enqueue({ op: 'split', itemId: info.itemId, qty: 1 });
+            enqueue({ op: 'split', itemId: target.itemId, qty: 1 });
         }
     }
 
     function onDocAuxClick(e) {
-        if (e.button !== 1 || !cfg.enabled || isModalOpen()) return;
+        if (e.button !== 1 || !cfg.enabled || isModalOpen() || !boundPage) return;
         if (!cfg.splitOneIsMiddle && !cfg.splitPopupIsMiddle) return;
         var el = e.target && e.target.closest ? e.target.closest('.item') : null;
-        if (!el || !el.closest('.grid-container')) return;
+        if (!isBagItemEl(boundPage, el)) return;
         e.preventDefault();
         e.stopPropagation();
     }
@@ -261,14 +357,19 @@
                 }
             } catch (e) { }
         }
+        boundPage = null;
         boundDoc = null;
         boundWin = null;
         hoverEl = null;
     }
 
     function bind(p) {
-        if (boundDoc === p.doc) return;
+        if (boundDoc === p.doc) {
+            boundPage = p;
+            return;
+        }
         unbind();
+        boundPage = p;
         boundDoc = p.doc;
         boundWin = p.win;
         p.doc.addEventListener('mouseover', onDocMouseOver, true);
@@ -281,7 +382,7 @@
     }
 
     function syncFrame() {
-        var p = findBackpack();
+        var p = findActivePage();
         if (!p) {
             if (boundDoc || isModalOpen() || focusSent) unbind();
             return null;
@@ -322,17 +423,23 @@
             if (!cfg.enabled || isModalOpen()) return 0;
             var p = syncFrame();
             if (!p) return 0;
-            var info = getSplitInfo(getHoveredItem(p));
-            if (!info) return 0;
-            enqueue({ op: 'split', itemId: info.itemId, qty: 1 });
+            var target = getHoveredTarget(p);
+            if (!target) return 0;
+            enqueue({ op: 'split', itemId: target.itemId, qty: 1 });
             return 1;
         },
         openModal: function () {
             if (!cfg.enabled || isModalOpen()) return 0;
             var p = syncFrame();
             if (!p) return 0;
-            var info = getSplitInfo(getHoveredItem(p));
-            if (!info) return 0;
+            var target = getHoveredTarget(p);
+            if (!target) return 0;
+            return requestModal(p, target) ? 1 : 0;
+        },
+        openModalWithInfo: function (info) {
+            if (!cfg.enabled || isModalOpen() || !info) return 0;
+            var p = syncFrame();
+            if (!p || isBusy(p)) return 0;
             return openModalFor(p, info) ? 1 : 0;
         },
         closeModal: function () {
