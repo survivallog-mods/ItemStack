@@ -65,7 +65,7 @@ internal static class StackMergeOps
         StackMergeHelper.ApplyMergedShelfLife(dst, oldDstUses, in srcSample, xfer, cfg, nowHours, rule);
         StackMergeHelper.ApplyMergedAnimalLife(dst, oldDstUses, src.AnimalState, xfer, cfg, animalRule);
         int newDstUses = dst.UseTimes + xfer;
-        dst.MaxUseTimes = Math.Max(Math.Max(cfg.UseTimes, dst.MaxUseTimes), newDstUses);
+        dst.MaxUseTimes = Math.Max(Math.Max(Math.Max(cfg.UseTimes, 1), dst.MaxUseTimes), newDstUses);
         if (xfer >= src.UseTimes && !src.NoPackage) dst.NoPackage = false;
         im.SetUseTimes(dst, newDstUses);
         StackMergeHelper.NotifyItemUpdated(dst);
@@ -80,7 +80,7 @@ internal static class StackMergeOps
         else
         {
             int rem = src.UseTimes - xfer;
-            src.MaxUseTimes = Math.Max(cfg.UseTimes, rem);
+            src.MaxUseTimes = Math.Max(Math.Max(cfg.UseTimes, 1), rem);
             im.SetUseTimes(src, rem);
             StackMergeHelper.NotifyItemUpdated(src);
             destroyed = false;
@@ -151,7 +151,7 @@ internal static class StackMergeOps
         bool movedAny = false;
         bool isUseTimes = mode == StackMode.UseTimesMerge;
         int cap = isUseTimes
-            ? StackEligibility.ComputeUseTimesMergeCap(in spec, in s)
+            ? StackEligibility.ComputeInstanceUseTimesMergeCap(in spec, StackEligibility.EffectiveUnitUses(cfg.UseTimes, src.UseTimes, src.MaxUseTimes), in s)
             : StackEligibility.ComputeCountStackLimit(in spec, in s);
 
         for (int i = 0; i < targetItems.Count; i++)
@@ -159,6 +159,7 @@ internal static class StackMergeOps
             if (!IsItemAlive(im, srcId)) break;
             var dst = targetItems[i];
             if (dst == null || dst.ItemConfigId != src.ItemConfigId) continue;
+            if (isUseTimes ? dst.ItemCount != 1 : (dst.UseTimes > 1 || dst.MaxUseTimes > 1)) continue;
             if (checkMold && ItemManager.IsRobotStackOnMold(dst)) continue;
             if (!StackMergeHelper.CanMergeInstances(src, dst, cfg, in s, nowHours, isManualDrag: false)) continue;
 

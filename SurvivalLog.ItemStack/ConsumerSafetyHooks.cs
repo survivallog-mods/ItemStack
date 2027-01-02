@@ -449,9 +449,20 @@ internal static class ConsumerSafetyHooks
         try
         {
             if (!ItemStackConfig.Snapshot().Enabled || __instance?.Cache == null) return;
-            if (!__instance.Cache.TryGetValue(__1, out var it) || it == null || !it.IsInfiniteUse) return;
+            if (!__instance.Cache.TryGetValue(__1, out var it) || it == null) return;
             var cfg = StackTableManager.Cm()?.Get_Config_Item(it.ItemConfigId);
-            if (cfg == null || cfg.StackLimit <= 1) return;
+            if (cfg == null) return;
+
+            bool isMultiUseInstance = it.UseTimes > 1 || it.MaxUseTimes > 1;
+            if (!it.IsInfiniteUse && !isMultiUseInstance) return;
+
+            if (!it.IsInfiniteUse && it.ItemCount > 1 && it.UseTimes > 1)
+            {
+                if (StackMergeHelper.NormalizeLegacyMultiUseStack(__instance, it, cfg))
+                    WeightHooks.SyncOwnerWeightCache(__instance, it.OwnerId);
+            }
+
+            if (cfg.StackLimit <= 1) return;
             (_useItemFrames ??= new()).Push((__1, cfg, cfg.StackLimit));
             cfg.StackLimit = 1;
         }

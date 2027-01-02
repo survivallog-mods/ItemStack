@@ -78,7 +78,7 @@ internal static class StackMergeHooks
 
     private static bool TryAddItemToBagPrefix(
         ItemManager __instance,
-        long __0, int __1, ref int __2, int __3, int __4, int __5, float __6,
+        long __0, int __1, ref int __2, int __3, int __4, int __5, float __6, int __8,
         Il2CppStructArray<float> __9, Il2CppStructArray<float> __10,
         int __11, int __12, bool __13, bool __15, bool __16, int __17, int __18, bool __19,
         ref bool __result)
@@ -95,25 +95,36 @@ internal static class StackMergeHooks
             var cfg = StackTableManager.Cm()?.Get_Config_Item(__1);
             if (cfg == null) return true;
 
+            int effectiveUses = __5 != 0 ? __5 : cfg.UseTimes;
+            int effectiveMaxUses = __8 > 0 ? __8 : Math.Max(cfg.UseTimes, effectiveUses);
+            bool isInf = effectiveUses < 0;
+            bool isDynamicMulti = StackEligibility.IsDynamicMultiUse(cfg.UseTimes, effectiveUses, effectiveMaxUses, isInf);
             var spec = StackTableManager.ToSpec(cfg);
-            var mode = StackEligibility.Classify(in spec, in s);
-            if (mode == StackMode.Excluded) return true;
-
-            if (__17 != 0)
+            var mode = StackEligibility.ClassifyInstance(in spec, effectiveUses, effectiveMaxUses, isInf, in s);
+            if (mode == StackMode.Excluded)
             {
-                if (mode == StackMode.CountStack) { _skipVanillaFindStackDepth++; pushed = true; }
+                if (isDynamicMulti) { _skipVanillaFindStackDepth++; pushed = true; }
                 return true;
             }
 
-            int effectiveUses = __5 != 0 ? __5 : cfg.UseTimes;
-            if (!StackMergeOps.TryComputeAddBudget(__0, cfg, __2, effectiveUses, __16, out int budgetCount, out bool hasBurden, out int remBurden))
+            if (__17 != 0)
+            {
+                if (mode == StackMode.CountStack || isDynamicMulti) { _skipVanillaFindStackDepth++; pushed = true; }
                 return true;
+            }
+
+            if (!StackMergeOps.TryComputeAddBudget(__0, cfg, __2, effectiveUses, __16, out int budgetCount, out bool hasBurden, out int remBurden))
+            {
+                if (isDynamicMulti) { _skipVanillaFindStackDepth++; pushed = true; }
+                return true;
+            }
 
             int origLife = __11 > 0 ? __11 : (__4 > 0 ? __4 : cfg.Life);
             float safeScale = __6 > 0.0001f ? __6 : 1.0f;
             var srcSample = new ShelfLifeSample(__3, __4, 0f, safeScale, origLife);
+            bool isMultiUse = !isInf && (effectiveUses > 1 || effectiveMaxUses > 1);
             var srcProps = new MergeSourceProps(
-                0, __1, effectiveUses < 0, 0, __13, __19, __18, __15, __12, false, __9, __10, in srcSample);
+                0, __1, isInf, 0, __13, __19, __18, __15, __12, false, __9, __10, in srcSample, isMultiUse);
 
             float nowHours = StackMergeHelper.GetNowHours();
             var ownerItems = StackMergeOps.SnapshotOwnerItems(__instance, __0);
@@ -139,16 +150,18 @@ internal static class StackMergeHooks
                 return true;
             }
 
+            int unitUses = StackEligibility.EffectiveUnitUses(cfg.UseTimes, effectiveUses, effectiveMaxUses);
+            int usesCap = StackEligibility.ComputeInstanceUseTimesMergeCap(in spec, unitUses, in s);
             if (mode == StackMode.UseTimesMerge && effectiveUses > 0
                 && AbsorbUsesIntoOwner(
                     __instance, __0, ownerItems, in srcProps, in srcSample, cfg,
-                    StackEligibility.ComputeUseTimesMergeCap(in spec, in s),
-                    budgetCount, effectiveUses, hasBurden, remBurden, nowHours, in s, ref __2))
+                    usesCap, budgetCount, effectiveUses, hasBurden, remBurden, nowHours, in s, ref __2))
             {
                 __instance.NotifyRobotDirtyOnItemChanged(__0);
                 __result = true;
                 return false;
             }
+            if (isDynamicMulti) { _skipVanillaFindStackDepth++; pushed = true; }
             return true;
         }
         catch (Exception e)
@@ -170,6 +183,7 @@ internal static class StackMergeHooks
         {
             var dst = ownerItems[i];
             if (dst == null || dst.ItemCount <= 0 || dst.ItemCount >= cap) continue;
+            if (dst.UseTimes > 1 || dst.MaxUseTimes > 1) continue;
             if (!StackMergeHelper.CanMergeProps(in srcProps, dst, cfg, in s, nowHours, isManualDrag: false)) continue;
 
             int xfer = Math.Min(remaining, cap - dst.ItemCount);
@@ -205,7 +219,7 @@ internal static class StackMergeHooks
         for (int i = 0; i < ownerItems.Count; i++)
         {
             var dst = ownerItems[i];
-            if (dst == null || dst.UseTimes <= 0 || dst.UseTimes >= cap) continue;
+            if (dst == null || dst.ItemCount != 1 || dst.UseTimes <= 0 || dst.UseTimes >= cap) continue;
             if (!StackMergeHelper.CanMergeProps(in srcProps, dst, cfg, in s, nowHours, isManualDrag: false)) continue;
             int space = cap - dst.UseTimes;
             if (hasBurden)
@@ -240,7 +254,7 @@ internal static class StackMergeHooks
             StackMergeHelper.ApplyMergedShelfLife(dst, oldDstUses, in srcSample, want, cfg, nowHours, s.PerishableLifeRule);
             StackMergeHelper.ApplyMergedAnimalLife(dst, oldDstUses, srcProps.AnimalState, want, cfg, s.AnimalLifeRule);
             int newUses = dst.UseTimes + want;
-            dst.MaxUseTimes = Math.Max(Math.Max(cfg.UseTimes, dst.MaxUseTimes), newUses);
+            dst.MaxUseTimes = Math.Max(Math.Max(Math.Max(cfg.UseTimes, 1), dst.MaxUseTimes), newUses);
             if (packagesToTransfer > 0 && dst.NoPackage)
             {
                 dst.NoPackage = false;
@@ -299,6 +313,7 @@ internal static class StackMergeHooks
             {
                 var dst = kv.Value;
                 if (dst == null || dst.ItemConfigId != __1 || dst.ItemCount <= 0 || dst.ItemCount >= cap) continue;
+                if (dst.UseTimes > 1 || dst.MaxUseTimes > 1) continue;
                 if (dst.Locked || dst.InstanceWeight != 0 || (dst.IsInfiniteUse && cfg.UseTimes >= 0)) continue;
                 if (dst.Polluted != __3 || dst.Soaked != __6
                     || !StackMergeHelper.AreAnimalStatesCompatible(__1, __5, dst.AnimalState, s.AllowAnimalStateMerge)) continue;
@@ -334,16 +349,34 @@ internal static class StackMergeHooks
             var cfg = StackTableManager.Cm()?.Get_Config_Item(src.ItemConfigId);
             if (cfg == null) return true;
 
-            var spec = StackTableManager.ToSpec(cfg);
-            var mode = StackEligibility.Classify(in spec, in s);
-            if (mode == StackMode.Excluded) return true;
+            if (src.ItemCount > 1 && src.UseTimes > 1
+                && StackMergeHelper.NormalizeLegacyMultiUseStack(__instance, src, cfg))
+            {
+                WeightHooks.SyncOwnerWeightCache(__instance, __1);
+            }
 
-            if (!__instance.TryGetTargetBagConfig(__2, out _, out float maxWeight, out bool checkBurden)) return true;
+            var spec = StackTableManager.ToSpec(cfg);
+            bool isDynamicMulti = StackEligibility.IsDynamicMultiUse(cfg.UseTimes, src.UseTimes, src.MaxUseTimes, src.IsInfiniteUse);
+            var mode = StackEligibility.ClassifyInstance(in spec, src.UseTimes, src.MaxUseTimes, src.IsInfiniteUse, in s);
+            if (mode == StackMode.Excluded)
+            {
+                if (isDynamicMulti) { _skipVanillaFindStackDepth++; pushed = true; }
+                return true;
+            }
+
+            if (!__instance.TryGetTargetBagConfig(__2, out _, out float maxWeight, out bool checkBurden))
+            {
+                if (isDynamicMulti) { _skipVanillaFindStackDepth++; pushed = true; }
+                return true;
+            }
             if (ItemManager.IsNeighborBasketForbidden(__2, src.ItemConfigId)
                 || ItemManager.IsBagLockedBlocked(__1, __2, true)
                 || VehicleConfig.IsBoxOwner(__2)
                 || ItemManager.IsBagCategoryBlocked(__2, src.ItemConfigId, true))
+            {
+                if (isDynamicMulti) { _skipVanillaFindStackDepth++; pushed = true; }
                 return true;
+            }
 
             bool checkMold = __4 && !ItemManager.IsMaterialRackOwner(__2);
             float nowHours = StackMergeHelper.GetNowHours();
@@ -367,7 +400,7 @@ internal static class StackMergeHooks
                 __instance.SyncBothBags(__1, __2);
             }
 
-            if (mode == StackMode.CountStack) { _skipVanillaFindStackDepth++; pushed = true; }
+            if (mode == StackMode.CountStack || isDynamicMulti) { _skipVanillaFindStackDepth++; pushed = true; }
             return true;
         }
         catch (Exception e)
@@ -416,8 +449,14 @@ internal static class StackMergeHooks
                 if (__2 == -1 && !ItemManager.IsNeedsRefrigeration(cfg, src, nowHours)) continue;
                 if (__5 != null && !ItemManager.MatchesFurnitureTagRule(__5, cfg, src, nowHours, 0)) continue;
 
+                if (src.ItemCount > 1 && src.UseTimes > 1
+                    && StackMergeHelper.NormalizeLegacyMultiUseStack(__instance, src, cfg))
+                {
+                    movedAny = true;
+                }
+
                 var spec = StackTableManager.ToSpec(cfg);
-                var mode = StackEligibility.Classify(in spec, in s);
+                var mode = StackEligibility.ClassifyInstance(in spec, src.UseTimes, src.MaxUseTimes, src.IsInfiniteUse, in s);
                 if (mode != StackMode.Excluded
                     && StackMergeOps.MergeItemIntoTargetList(
                         __instance, src, cfg, in spec, mode, targetItems, __1, checkBurden, maxWeight, false, nowHours, in s))

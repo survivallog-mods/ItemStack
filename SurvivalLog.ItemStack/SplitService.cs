@@ -44,11 +44,12 @@ internal static class SplitService
                 src.UseTimes,
                 cfg.UseTimes,
                 s.AllowMultiUseMerge,
-                requestedQty);
+                requestedQty,
+                src.MaxUseTimes);
             if (!plan.Valid)
                 return false;
 
-            if (plan.IsUseTimesSplit && (src.IsInfiniteUse || !IsUseTimesSplittable(cfg)))
+            if (plan.IsUseTimesSplit && (src.IsInfiniteUse || !IsUseTimesSplittable(cfg, src)))
                 return false;
 
             if (!HasTradeDroneRoomIfHold(ownerId, src))
@@ -167,10 +168,12 @@ internal static class SplitService
         return map;
     }
 
-    private static bool IsUseTimesSplittable(Config_Item cfg)
+    private static bool IsUseTimesSplittable(Config_Item cfg, ItemData src = null)
     {
+        bool multiUse = cfg.UseTimes > 1
+            || (src != null && !src.IsInfiniteUse && (src.UseTimes > 1 || src.MaxUseTimes > 1));
         return cfg.ID > 0
-            && cfg.UseTimes > 1
+            && multiUse
             && cfg.CutProductId <= 0
             && !StackEligibility.IsExcludedCategory(cfg.Category);
     }
@@ -211,7 +214,7 @@ internal static class SplitService
             }
 
             if (s.AllowMultiUseMerge && src.ItemCount == 1 && src.UseTimes > 1
-                && !src.IsInfiniteUse && IsUseTimesSplittable(cfg))
+                && !src.IsInfiniteUse && IsUseTimesSplittable(cfg, src))
             {
                 return JsonSerializer.Serialize(new
                 {
@@ -221,7 +224,7 @@ internal static class SplitService
                     isUseTimes = true,
                     total = src.UseTimes,
                     unit = "次",
-                    singleUses = cfg.UseTimes
+                    singleUses = cfg.UseTimes > 1 ? cfg.UseTimes : 1
                 });
             }
             return null;

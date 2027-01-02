@@ -107,10 +107,12 @@ internal static class StackDragSortHooks
         return __exception;
     }
 
-    private static bool IsPerishableMultiUseOverride(Config_Item cfg, StackMode mode, in StackSettings s)
+    private static bool IsPerishableMultiUseOverride(Config_Item cfg, ItemData item, StackMode mode, in StackSettings s)
     {
+        bool multiUse = cfg.UseTimes > 1
+            || (item != null && StackEligibility.IsDynamicMultiUse(cfg.UseTimes, item.UseTimes, item.MaxUseTimes, item.IsInfiniteUse));
         return mode == StackMode.Excluded && s.AllowPerishableStack
-            && cfg.UseTimes > 1 && cfg.Life > 0 && cfg.StackLimit <= 1 && cfg.Category != 4;
+            && multiUse && cfg.Life > 0 && cfg.StackLimit <= 1 && cfg.Category != 4;
     }
 
     private static bool FindMergeTargetPrefix(
@@ -127,12 +129,12 @@ internal static class StackDragSortHooks
             if (cfg == null) return true;
 
             var spec = StackTableManager.ToSpec(cfg);
-            var mode = StackEligibility.Classify(in spec, in s);
-            if (mode != StackMode.UseTimesMerge && !IsPerishableMultiUseOverride(cfg, mode, in s)) return true;
+            var mode = StackEligibility.ClassifyInstance(in spec, __0.UseTimes, __0.MaxUseTimes, __0.IsInfiniteUse, in s);
+            if (mode != StackMode.UseTimesMerge && !IsPerishableMultiUseOverride(cfg, __0, mode, in s)) return true;
 
             __2 = 0;
             __result = null;
-            if (__0.UseTimes <= 0 || __0.IsInfiniteUse) return false;
+            if (__0.ItemCount != 1 || __0.UseTimes <= 0 || __0.IsInfiniteUse) return false;
             if (__instance.OwnerCache == null || !__instance.OwnerCache.TryGetValue(__1, out var dict) || dict == null)
                 return false;
 
@@ -140,10 +142,11 @@ internal static class StackDragSortHooks
             bool isManual = _manualDragDepth > 0;
             bool isFullMulti = mode == StackMode.UseTimesMerge;
             int cap = isFullMulti
-                ? StackEligibility.ComputeUseTimesMergeCap(in spec, in s)
+                ? StackEligibility.ComputeInstanceUseTimesMergeCap(
+                    in spec, StackEligibility.EffectiveUnitUses(cfg.UseTimes, __0.UseTimes, __0.MaxUseTimes), in s)
                 : ItemValueDisplayHelper.GetEffectiveMaxUseTimes(__0, cfg);
 
-            if (_preferredMergeTargetId > 0 && dict.TryGetValue(_preferredMergeTargetId, out var pref) && pref != null)
+            if (_preferredMergeTargetId > 0 && dict.TryGetValue(_preferredMergeTargetId, out var pref) && pref != null && pref.ItemCount == 1)
             {
                 int prefLimit = isFullMulti ? cap : ItemValueDisplayHelper.GetEffectiveMaxUseTimes(pref, cfg);
                 if ((isFullMulti || prefLimit == cap) && pref.UseTimes < prefLimit
@@ -158,7 +161,7 @@ internal static class StackDragSortHooks
             foreach (var kv in dict)
             {
                 var dst = kv.Value;
-                if (dst == null) continue;
+                if (dst == null || dst.ItemCount != 1) continue;
                 int limit = isFullMulti ? cap : ItemValueDisplayHelper.GetEffectiveMaxUseTimes(dst, cfg);
                 if (!isFullMulti && limit != cap) continue;
                 if (dst.UseTimes >= limit) continue;
@@ -177,6 +180,12 @@ internal static class StackDragSortHooks
         }
     }
 
+    private static void NormalizeIfLegacy(ItemManager im, ItemData item, Config_Item cfg)
+    {
+        if (item.ItemCount > 1 && item.UseTimes > 1 && StackMergeHelper.NormalizeLegacyMultiUseStack(im, item, cfg))
+            WeightHooks.SyncOwnerWeightCache(im, item.OwnerId);
+    }
+
     private static bool TryMergeIntoOwnerPrefix(
         ItemManager __instance, long __0, long __1, ref bool __result)
     {
@@ -193,9 +202,11 @@ internal static class StackDragSortHooks
             var cfg = StackTableManager.Cm()?.Get_Config_Item(src.ItemConfigId);
             if (cfg == null) return true;
 
+            NormalizeIfLegacy(__instance, src, cfg);
+
             var spec = StackTableManager.ToSpec(cfg);
-            var mode = StackEligibility.Classify(in spec, in s);
-            if (mode != StackMode.UseTimesMerge && !IsPerishableMultiUseOverride(cfg, mode, in s)) return true;
+            var mode = StackEligibility.ClassifyInstance(in spec, src.UseTimes, src.MaxUseTimes, src.IsInfiniteUse, in s);
+            if (mode != StackMode.UseTimesMerge && !IsPerishableMultiUseOverride(cfg, src, mode, in s)) return true;
 
             if (src.OwnerId != __1 && !StackMergeOps.PassContainerCrossGates(src, src.OwnerId, __1))
             {
@@ -257,9 +268,12 @@ internal static class StackDragSortHooks
             var cfg = StackTableManager.Cm()?.Get_Config_Item(src.ItemConfigId);
             if (cfg == null) return true;
 
+            NormalizeIfLegacy(__instance, src, cfg);
+            NormalizeIfLegacy(__instance, hitItem, cfg);
+
             var spec = StackTableManager.ToSpec(cfg);
-            var mode = StackEligibility.Classify(in spec, in s);
-            bool handleMulti = mode == StackMode.UseTimesMerge || IsPerishableMultiUseOverride(cfg, mode, in s);
+            var mode = StackEligibility.ClassifyInstance(in spec, src.UseTimes, src.MaxUseTimes, src.IsInfiniteUse, in s);
+            bool handleMulti = mode == StackMode.UseTimesMerge || IsPerishableMultiUseOverride(cfg, src, mode, in s);
             if (!handleMulti && mode != StackMode.CountStack) return true;
 
             if (fromOwnerId != toOwnerId && !PassRequestCallbacks(src, toOwnerId, __0))
@@ -324,10 +338,13 @@ internal static class StackDragSortHooks
             var cfg = StackTableManager.Cm()?.Get_Config_Item(src.ItemConfigId);
             if (cfg == null) return true;
 
-            var spec = StackTableManager.ToSpec(cfg);
-            var mode = StackEligibility.Classify(in spec, in s);
+            NormalizeIfLegacy(__instance, src, cfg);
+            NormalizeIfLegacy(__instance, dst, cfg);
 
-            if (mode == StackMode.UseTimesMerge || IsPerishableMultiUseOverride(cfg, mode, in s))
+            var spec = StackTableManager.ToSpec(cfg);
+            var mode = StackEligibility.ClassifyInstance(in spec, src.UseTimes, src.MaxUseTimes, src.IsInfiniteUse, in s);
+
+            if (mode == StackMode.UseTimesMerge || IsPerishableMultiUseOverride(cfg, src, mode, in s))
             {
                 if (fromOwnerId != toOwnerId && !StackMergeOps.PassContainerCrossGates(src, fromOwnerId, toOwnerId))
                 {
@@ -358,6 +375,7 @@ internal static class StackDragSortHooks
     private static bool TryManualCountStackMerge(
         ItemManager im, ItemData src, ItemData dst, Config_Item cfg, in ItemSpec spec, in StackSettings s)
     {
+        if (src.UseTimes > 1 || src.MaxUseTimes > 1 || dst.UseTimes > 1 || dst.MaxUseTimes > 1) return false;
         int cap = StackEligibility.ComputeCountStackLimit(in spec, in s);
         if (dst.ItemCount >= cap) return false;
 

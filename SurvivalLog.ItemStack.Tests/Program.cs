@@ -51,6 +51,7 @@ internal static class Program
         TestShelfLifeCrossTimeScale();
         TestWeightRatioEdges();
         TestSplitPlanClampAndReject();
+        TestDynamicMultiUseAndLegacyNormalize();
         TestAnimalStateMatchAndHusbandrySafety();
         TestConsumerMathSafety();
 
@@ -394,6 +395,71 @@ internal static class Program
         }
         CheckEqual(curUses, 1, "Split_LoopUse_EndsAt1");
         Check(!SplitMath.TryPlan(1, curUses, 4, true, 1).Valid, "Split_LoopUse_At1_Rejected");
+    }
+
+    private static void TestDynamicMultiUseAndLegacyNormalize()
+    {
+        var disabled = new StackSettings(enabled: false, allowMultiUseMerge: true, allowPerishableStack: true);
+        var multiOn = new StackSettings(allowMultiUseMerge: true, allowPerishableStack: false);
+        var perishOn = new StackSettings(allowMultiUseMerge: false, allowPerishableStack: true);
+        var bothOn = new StackSettings(maxStackCount: 99, removeWeightCap: true, allowMultiUseMerge: true, allowPerishableStack: true);
+        var bothOnWeightCap = new StackSettings(maxStackCount: 99, removeWeightCap: false, allowMultiUseMerge: true, allowPerishableStack: true);
+
+        // 动态多次数物品识别（如乱炖：Config.UseTimes=1，但实例 UseTimes/MaxUseTimes=3）
+        Check(StackEligibility.IsDynamicMultiUse(1, 3, 3, false), "DynMulti_Stew3Of3_True");
+        Check(StackEligibility.IsDynamicMultiUse(1, 1, 3, false), "DynMulti_Stew1Of3_True");
+        Check(!StackEligibility.IsDynamicMultiUse(1, 1, 1, false), "DynMulti_SingleUse1Of1_False");
+        Check(!StackEligibility.IsDynamicMultiUse(4, 4, 4, false), "DynMulti_StaticMulti4Of4_False");
+        Check(!StackEligibility.IsDynamicMultiUse(1, -1, 0, true), "DynMulti_Infinite_False");
+
+        // ClassifyInstance：动态多次数绝不落入 CountStack
+        var stew = new ItemSpec(12770, 1, 1, 500, 3, 1, 0);
+        CheckEqual(StackEligibility.ClassifyInstance(stew, 3, 3, false, bothOn), StackMode.UseTimesMerge, "DynMulti_Classify_Stew3Of3_BothOn");
+        CheckEqual(StackEligibility.ClassifyInstance(stew, 1, 3, false, bothOn), StackMode.UseTimesMerge, "DynMulti_Classify_Stew1Of3_BothOn");
+        CheckEqual(StackEligibility.ClassifyInstance(stew, 1, 1, false, bothOn), StackMode.CountStack, "DynMulti_Classify_Single1Of1_BothOn");
+        CheckEqual(StackEligibility.ClassifyInstance(stew, 3, 3, false, perishOn), StackMode.Excluded, "DynMulti_Classify_MultiOff_NeverCountStack");
+        CheckEqual(StackEligibility.ClassifyInstance(stew, 1, 1, false, perishOn), StackMode.CountStack, "DynMulti_Classify_Single_PerishOn");
+        CheckEqual(StackEligibility.ClassifyInstance(stew, 3, 3, false, multiOn), StackMode.Excluded, "DynMulti_Classify_PerishOff_Excluded");
+        CheckEqual(StackEligibility.ClassifyInstance(stew, 3, 3, false, disabled), StackMode.Excluded, "DynMulti_Classify_Disabled_Excluded");
+
+        // 有效单份次数与合堆上限
+        CheckEqual(StackEligibility.EffectiveUnitUses(1, 3, 3), 3, "DynMulti_UnitUses_3Of3");
+        CheckEqual(StackEligibility.EffectiveUnitUses(1, 1, 3), 3, "DynMulti_UnitUses_1Of3");
+        CheckEqual(StackEligibility.EffectiveUnitUses(4, 2, 4), 4, "DynMulti_UnitUses_StaticCfg4");
+        CheckEqual(StackEligibility.EffectiveUnitUses(1, 1, 1), 1, "DynMulti_UnitUses_Single1");
+        CheckEqual(StackEligibility.ComputeInstanceUseTimesMergeCap(stew, 3, bothOn), 297, "DynMulti_Cap_99x3");
+        CheckEqual(StackEligibility.ComputeInstanceUseTimesMergeCap(stew, 3, bothOnWeightCap), 28, "DynMulti_Cap_4800gWeightCap");
+        CheckEqual(StackEligibility.ComputeInstanceUseTimesMergeCap(stew, 3, perishOn), 3, "DynMulti_Cap_MultiOff_Unit3");
+
+        // 历史错误按份堆叠恢复规划（3 份 × 3/3 次 -> 1 份 × 9/9 次）
+        Check(StackEligibility.TryPlanLegacyMultiUseNormalize(3, 3, 3, false, out int nUses, out int nMax), "LegacyNorm_3x3_Valid");
+        CheckEqual(nUses, 9, "LegacyNorm_3x3_NextUses9");
+        CheckEqual(nMax, 9, "LegacyNorm_3x3_NextMax9");
+
+        Check(StackEligibility.TryPlanLegacyMultiUseNormalize(2, 2, 3, false, out nUses, out nMax), "LegacyNorm_2x2of3_Valid");
+        CheckEqual(nUses, 4, "LegacyNorm_2x2of3_NextUses4");
+        CheckEqual(nMax, 4, "LegacyNorm_2x2of3_NextMax4");
+
+        Check(!StackEligibility.TryPlanLegacyMultiUseNormalize(1, 9, 9, false, out _, out _), "LegacyNorm_SingleStack_Noop");
+        Check(!StackEligibility.TryPlanLegacyMultiUseNormalize(5, 1, 1, false, out _, out _), "LegacyNorm_NormalCountStack_Noop");
+        Check(!StackEligibility.TryPlanLegacyMultiUseNormalize(5, -1, 0, true, out _, out _), "LegacyNorm_Infinite_Noop");
+        Check(!StackEligibility.TryPlanLegacyMultiUseNormalize(int.MaxValue, 3, 3, false, out _, out _), "LegacyNorm_Overflow_Rejected");
+
+        // 动态多次数按次拆分（cfgUseTimes=1, itemMaxUseTimes=9）
+        var ds3 = SplitMath.TryPlan(itemCount: 1, useTimes: 9, cfgUseTimes: 1, allowMultiUseMerge: true, requestedQty: 3, itemMaxUseTimes: 9);
+        Check(ds3.Valid && ds3.IsUseTimesSplit, "Split_DynStew9_Req3_Valid");
+        CheckEqual(ds3.SplitQty, 3, "Split_DynStew9_Req3_Qty");
+        CheckEqual(ds3.Remaining, 6, "Split_DynStew9_Req3_Rem");
+        CheckEqual(ds3.NewMaxUseTimes, 3, "Split_DynStew9_Req3_NewMax3");
+        CheckEqual(ds3.SrcMaxUseTimes, 6, "Split_DynStew9_Req3_SrcMax6");
+
+        var ds1 = SplitMath.TryPlan(itemCount: 1, useTimes: 9, cfgUseTimes: 1, allowMultiUseMerge: true, requestedQty: 1, itemMaxUseTimes: 9);
+        Check(ds1.Valid && ds1.IsUseTimesSplit && ds1.SplitQty == 1 && ds1.Remaining == 8 && ds1.NewMaxUseTimes == 1 && ds1.SrcMaxUseTimes == 8,
+            "Split_DynStew9_Req1_Valid");
+
+        Check(!SplitMath.TryPlan(1, 9, 1, false, 3, itemMaxUseTimes: 9).Valid, "Split_DynStew9_Disabled_Rejected");
+        Check(!SplitMath.TryPlan(1, 1, 1, true, 1, itemMaxUseTimes: 3).Valid, "Split_DynStew1Of3_Rejected");
+        Check(!SplitMath.TryPlan(1, 9, 1, true, 9, itemMaxUseTimes: 9).Valid, "Split_DynStew9_ReqAll_Rejected");
     }
 
     private static void TestAnimalStateMatchAndHusbandrySafety()

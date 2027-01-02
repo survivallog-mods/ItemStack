@@ -20,6 +20,7 @@ internal readonly struct MergeSourceProps
     internal readonly bool NoPackage;
     internal readonly int InstanceBurnValue;
     internal readonly bool Locked;
+    internal readonly bool IsMultiUse;
     internal readonly Il2CppStructArray<float> InstanceVD;
     internal readonly Il2CppStructArray<float> InstanceEffectEnd;
     internal readonly ShelfLifeSample ShelfLife;
@@ -28,22 +29,23 @@ internal readonly struct MergeSourceProps
         long instanceId, int itemConfigId, bool isInfiniteUse, int instanceWeight,
         bool polluted, bool soaked, int animalState, bool noPackage, int instanceBurnValue,
         bool locked, Il2CppStructArray<float> instanceVD, Il2CppStructArray<float> instanceEffectEnd,
-        in ShelfLifeSample shelfLife)
+        in ShelfLifeSample shelfLife, bool isMultiUse = false)
     {
         InstanceId = instanceId; ItemConfigId = itemConfigId; IsInfiniteUse = isInfiniteUse;
         InstanceWeight = instanceWeight; Polluted = polluted; Soaked = soaked;
         AnimalState = animalState; NoPackage = noPackage; InstanceBurnValue = instanceBurnValue;
-        Locked = locked; InstanceVD = instanceVD; InstanceEffectEnd = instanceEffectEnd;
+        Locked = locked; IsMultiUse = isMultiUse; InstanceVD = instanceVD; InstanceEffectEnd = instanceEffectEnd;
         ShelfLife = shelfLife;
     }
 
     internal static MergeSourceProps FromItem(ItemData item)
     {
         var sample = StackMergeHelper.SampleOf(item);
+        bool isMultiUse = !item.IsInfiniteUse && (item.UseTimes > 1 || item.MaxUseTimes > 1);
         return new MergeSourceProps(
             item.InstanceId, item.ItemConfigId, item.IsInfiniteUse, item.InstanceWeight,
             item.Polluted, item.Soaked, item.AnimalState, item.NoPackage,
-            item.InstanceBurnValue, item.Locked, item.InstanceVD, item.InstanceEffectEnd, in sample);
+            item.InstanceBurnValue, item.Locked, item.InstanceVD, item.InstanceEffectEnd, in sample, isMultiUse);
     }
 }
 
@@ -220,12 +222,13 @@ internal static class StackMergeHelper
         if (dst == null || cfg == null) return false;
         if (src.InstanceId != 0 && src.InstanceId == dst.InstanceId) return false;
         if (src.ItemConfigId != dst.ItemConfigId || dst.ItemConfigId != cfg.ID) return false;
-        if (src.IsInfiniteUse != dst.IsInfiniteUse || (cfg.UseTimes > 1 && src.IsInfiniteUse)) return false;
+        bool isMultiUse = cfg.UseTimes > 1 || src.IsMultiUse || dst.UseTimes > 1 || dst.MaxUseTimes > 1;
+        if (src.IsInfiniteUse != dst.IsInfiniteUse || (isMultiUse && src.IsInfiniteUse)) return false;
         if (src.InstanceWeight != 0 || dst.InstanceWeight != 0) return false;
         if (src.Locked || (!isManualDrag && dst.Locked)) return false;
         if (src.Polluted != dst.Polluted || src.Soaked != dst.Soaked
             || !AreAnimalStatesCompatible(cfg.ID, src.AnimalState, dst.AnimalState, s.AllowAnimalStateMerge)
-            || (cfg.UseTimes <= 1 && src.NoPackage != dst.NoPackage) || src.InstanceBurnValue != dst.InstanceBurnValue)
+            || (!isMultiUse && src.NoPackage != dst.NoPackage) || src.InstanceBurnValue != dst.InstanceBurnValue)
             return false;
         if (!ItemValueDisplayHelper.AreVdEqual(src.InstanceVD, dst.InstanceVD)) return false;
         if (!ItemValueDisplayHelper.AreVdEqual(src.InstanceEffectEnd, dst.InstanceEffectEnd)) return false;
@@ -293,6 +296,23 @@ internal static class StackMergeHelper
         catch { return null; }
     }
 
+    internal static bool NormalizeLegacyMultiUseStack(ItemManager im, ItemData it, Config_Item cfg)
+    {
+        if (im == null || it == null || cfg == null) return false;
+        if (it.Locked || cfg.CutProductId > 0 || StackEligibility.IsExcludedCategory(cfg.Category)) return false;
+        if (!StackEligibility.TryPlanLegacyMultiUseNormalize(
+                it.ItemCount, it.UseTimes, it.MaxUseTimes, it.IsInfiniteUse,
+                out int nextUses, out int nextMaxUses))
+            return false;
+
+        int dropCount = it.ItemCount - 1;
+        im.DecreaseItemCount(it, dropCount);
+        it.MaxUseTimes = Math.Max(cfg.UseTimes, nextMaxUses);
+        im.SetUseTimes(it, nextUses);
+        NotifyItemUpdated(it);
+        return true;
+    }
+
     internal static int ConsolidateOwner(
         ItemManager im, long ownerId, bool includeVanillaMultiUse = false, bool allowInTrade = false)
     {
@@ -309,49 +329,89 @@ internal static class StackMergeHelper
         }
 
         var items = StackMergeOps.SnapshotOwnerItems(im, ownerId);
-        if (items.Count < 2) return 0;
+        if (items.Count == 0) return 0;
 
         var cm = StackTableManager.Cm();
         if (cm == null) return 0;
 
         var excludedIds = allowInTrade && IsTradeUiActive() ? CollectTradeGivenIds() : null;
-        var groups = new Dictionary<int, List<ItemData>>();
+        int merges = 0;
         for (int i = 0; i < items.Count; i++)
         {
             var it = items[i];
-            if (it == null || it.Locked || it.ItemCount <= 0) continue;
+            if (it == null || it.Locked || it.ItemCount <= 1 || it.UseTimes <= 1) continue;
             if (excludedIds != null && excludedIds.Contains(it.InstanceId)) continue;
-            if (!groups.TryGetValue(it.ItemConfigId, out var g)) groups[it.ItemConfigId] = g = new List<ItemData>();
-            g.Add(it);
+            var cfgNorm = cm.Get_Config_Item(it.ItemConfigId);
+            if (cfgNorm != null && NormalizeLegacyMultiUseStack(im, it, cfgNorm))
+                merges++;
         }
 
-        float nowHours = GetNowHours();
-        int merges = 0;
-        foreach (var kv in groups)
+        if (items.Count >= 2)
         {
-            var group = kv.Value;
-            if (group.Count < 2) continue;
-            var cfg = cm.Get_Config_Item(kv.Key);
-            if (cfg == null) continue;
-
-            var spec = StackTableManager.ToSpec(cfg);
-            var mode = StackEligibility.Classify(in spec, in s);
-            bool vanillaMulti = mode == StackMode.Excluded && includeVanillaMultiUse
-                && cfg.UseTimes > 1 && cfg.CutProductId <= 0 && !StackEligibility.IsExcludedCategory(cfg.Category)
-                && (cfg.Life <= 0 || s.AllowPerishableStack);
-            if (mode == StackMode.Excluded && !vanillaMulti) continue;
-
-            if (cfg.Life > 0 && s.PerishableLifeRule == PerishableLifeRule.Within1Day)
+            var groups = new Dictionary<int, List<ItemData>>();
+            for (int i = 0; i < items.Count; i++)
             {
-                group.Sort((a, b) => ShelfLifeMath.BaseRemainingHours(a.StartTime, a.TimeLeft, a.TimeLeftFrac, a.TimeScale, nowHours)
-                    .CompareTo(ShelfLifeMath.BaseRemainingHours(b.StartTime, b.TimeLeft, b.TimeLeftFrac, b.TimeScale, nowHours)));
+                var it = items[i];
+                if (it == null || it.Locked || it.ItemCount <= 0) continue;
+                if (excludedIds != null && excludedIds.Contains(it.InstanceId)) continue;
+                if (!groups.TryGetValue(it.ItemConfigId, out var g)) groups[it.ItemConfigId] = g = new List<ItemData>();
+                g.Add(it);
             }
 
-            bool isCount = mode == StackMode.CountStack;
-            int cap = isCount
-                ? StackEligibility.ComputeCountStackLimit(in spec, in s)
-                : (mode == StackMode.UseTimesMerge ? StackEligibility.ComputeUseTimesMergeCap(in spec, in s) : cfg.UseTimes);
-            merges += ConsolidateGroup(im, group, cfg, isCount, cap, in s, nowHours);
+            float nowHours = GetNowHours();
+            foreach (var kv in groups)
+            {
+                var group = kv.Value;
+                if (group.Count < 2) continue;
+                var cfg = cm.Get_Config_Item(kv.Key);
+                if (cfg == null) continue;
+
+                var spec = StackTableManager.ToSpec(cfg);
+                List<ItemData> countGroup = null;
+                List<ItemData> usesGroup = null;
+                bool anyUsesMod = false;
+                int maxUnitUses = Math.Max(1, cfg.UseTimes);
+
+                for (int i = 0; i < group.Count; i++)
+                {
+                    var it = group[i];
+                    var mode = StackEligibility.ClassifyInstance(in spec, it.UseTimes, it.MaxUseTimes, it.IsInfiniteUse, in s);
+                    bool vanillaMulti = mode == StackMode.Excluded && includeVanillaMultiUse
+                        && cfg.UseTimes > 1 && cfg.CutProductId <= 0 && !StackEligibility.IsExcludedCategory(cfg.Category)
+                        && (cfg.Life <= 0 || s.AllowPerishableStack);
+                    if (mode == StackMode.CountStack)
+                    {
+                        (countGroup ??= new List<ItemData>()).Add(it);
+                    }
+                    else if (mode == StackMode.UseTimesMerge || vanillaMulti)
+                    {
+                        (usesGroup ??= new List<ItemData>()).Add(it);
+                        if (mode == StackMode.UseTimesMerge) anyUsesMod = true;
+                        int u = StackEligibility.EffectiveUnitUses(cfg.UseTimes, it.UseTimes, it.MaxUseTimes);
+                        if (u > maxUnitUses) maxUnitUses = u;
+                    }
+                }
+
+                if (countGroup != null && countGroup.Count >= 2)
+                {
+                    if (cfg.Life > 0 && s.PerishableLifeRule == PerishableLifeRule.Within1Day)
+                        countGroup.Sort((a, b) => ShelfLifeMath.BaseRemainingHours(a.StartTime, a.TimeLeft, a.TimeLeftFrac, a.TimeScale, nowHours)
+                            .CompareTo(ShelfLifeMath.BaseRemainingHours(b.StartTime, b.TimeLeft, b.TimeLeftFrac, b.TimeScale, nowHours)));
+                    int countCap = StackEligibility.ComputeCountStackLimit(in spec, in s);
+                    merges += ConsolidateGroup(im, countGroup, cfg, isCount: true, countCap, in s, nowHours);
+                }
+
+                if (usesGroup != null && usesGroup.Count >= 2)
+                {
+                    if (cfg.Life > 0 && s.PerishableLifeRule == PerishableLifeRule.Within1Day)
+                        usesGroup.Sort((a, b) => ShelfLifeMath.BaseRemainingHours(a.StartTime, a.TimeLeft, a.TimeLeftFrac, a.TimeScale, nowHours)
+                            .CompareTo(ShelfLifeMath.BaseRemainingHours(b.StartTime, b.TimeLeft, b.TimeLeftFrac, b.TimeScale, nowHours)));
+                    int usesCap = anyUsesMod
+                        ? StackEligibility.ComputeInstanceUseTimesMergeCap(in spec, maxUnitUses, in s)
+                        : cfg.UseTimes;
+                    merges += ConsolidateGroup(im, usesGroup, cfg, isCount: false, usesCap, in s, nowHours);
+                }
+            }
         }
 
         if (merges > 0)

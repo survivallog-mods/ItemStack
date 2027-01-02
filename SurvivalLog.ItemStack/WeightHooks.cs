@@ -194,7 +194,8 @@ internal static class WeightHooks
             var cfg = StackTableManager.Cm()?.Get_Config_Item(item.ItemConfigId);
             if (cfg == null) return item.ItemCount > 1;
             if (item.ItemCount > 1 && item.ItemCount > cfg.StackLimit) return true;
-            return cfg.UseTimes > 1 && (item.UseTimes > cfg.UseTimes || item.MaxUseTimes > cfg.UseTimes);
+            int cfgUses = Math.Max(1, cfg.UseTimes);
+            return item.UseTimes > cfgUses || item.MaxUseTimes > cfgUses;
         }
         catch { return false; }
     }

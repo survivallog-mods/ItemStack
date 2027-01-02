@@ -241,9 +241,10 @@
         var name = item.name || item.n || '物品';
         if (cnt > 1) return { itemId: item.id, cfgId: cfgId, name: name, isUseTimes: false, total: cnt, unit: '个', singleUses: 0 };
         var uses = item.useTimes | 0;
+        var maxUses = (item.useTimesMax || item.maxUseTimes) | 0;
         var singleUses = (cfg.multiUseDefaults && cfgId) ? (cfg.multiUseDefaults[cfgId] | 0) : 0;
-        if (cfg.allowMultiUse && uses > 1 && singleUses > 1) {
-            return { itemId: item.id, cfgId: cfgId, name: name, isUseTimes: true, total: uses, unit: '次', singleUses: singleUses };
+        if (cfg.allowMultiUse && uses > 1 && (singleUses > 1 || maxUses > 1)) {
+            return { itemId: item.id, cfgId: cfgId, name: name, isUseTimes: true, total: uses, unit: '次', singleUses: singleUses > 1 ? singleUses : 1 };
         }
         return null;
     }

@@ -81,8 +81,14 @@ internal static class FurnitureQuickMove
             var cfg = StackTableManager.Cm()?.Get_Config_Item(src.ItemConfigId);
             if (cfg == null) return true;
 
+            if (src.ItemCount > 1 && src.UseTimes > 1
+                && StackMergeHelper.NormalizeLegacyMultiUseStack(__instance, src, cfg))
+            {
+                WeightHooks.SyncOwnerWeightCache(__instance, __1);
+            }
+
             bool isCountSplit = src.ItemCount > 1;
-            bool isUseSplit = !isCountSplit && cfg.UseTimes > 1 && src.UseTimes > 1
+            bool isUseSplit = !isCountSplit && (cfg.UseTimes > 1 || src.MaxUseTimes > 1) && src.UseTimes > 1
                 && !src.IsInfiniteUse && cfg.CutProductId <= 0;
             if (!isCountSplit && !isUseSplit) return true;
 
@@ -97,7 +103,7 @@ internal static class FurnitureQuickMove
             float remW = checkBurden ? Math.Max(0f, maxWeight - __instance.GetBagCurrentWeight(__2)) : float.MaxValue;
             float nowHours = StackMergeHelper.GetNowHours();
             var spec = StackTableManager.ToSpec(cfg);
-            var mode = StackEligibility.Classify(in spec, in s);
+            var mode = StackEligibility.ClassifyInstance(in spec, src.UseTimes, src.MaxUseTimes, src.IsInfiniteUse, in s);
             var targetItems = StackMergeOps.SnapshotOwnerItems(__instance, __2);
 
             if (TryMergeOneIntoTarget(__instance, src, cfg, in spec, mode, isUseSplit, targetItems, checkBurden, remW, nowHours, in s))
@@ -143,9 +149,10 @@ internal static class FurnitureQuickMove
 
             if (isUseSplit)
             {
-                if (dst.UseTimes <= 0) continue;
+                if (dst.ItemCount != 1 || dst.UseTimes <= 0) continue;
                 int cap = mode == StackMode.UseTimesMerge
-                    ? StackEligibility.ComputeUseTimesMergeCap(in spec, in s)
+                    ? StackEligibility.ComputeInstanceUseTimesMergeCap(
+                        in spec, StackEligibility.EffectiveUnitUses(cfg.UseTimes, src.UseTimes, src.MaxUseTimes), in s)
                     : ItemValueDisplayHelper.GetEffectiveMaxUseTimes(dst, cfg);
                 if (dst.UseTimes >= cap) continue;
                 if (!StackMergeHelper.CanMergeInstances(src, dst, cfg, in s, nowHours, isManualDrag: false)) continue;
@@ -155,7 +162,7 @@ internal static class FurnitureQuickMove
                 return true;
             }
 
-            if (dst.ItemCount <= 0) continue;
+            if (dst.ItemCount <= 0 || dst.UseTimes > 1 || dst.MaxUseTimes > 1) continue;
             int countCap = mode == StackMode.CountStack
                 ? StackEligibility.ComputeCountStackLimit(in spec, in s)
                 : Math.Max(1, cfg.StackLimit);
@@ -172,8 +179,9 @@ internal static class FurnitureQuickMove
     private static bool CreateSingleUnitInTarget(
         ItemManager im, ItemData src, Config_Item cfg, long fromOwnerId, long toOwnerId, Vector2Int emptyPos, bool isUseSplit)
     {
+        int baseMaxUses = Math.Max(cfg.UseTimes, 1);
         int addUseTimes = isUseSplit ? 1 : src.UseTimes;
-        int addMaxUseTimes = isUseSplit ? cfg.UseTimes : src.MaxUseTimes;
+        int addMaxUseTimes = isUseSplit ? baseMaxUses : src.MaxUseTimes;
         bool addNoPackage = isUseSplit ? true : src.NoPackage;
         int origLife = src.OriginalTimeLeft;
 
@@ -224,7 +232,7 @@ internal static class FurnitureQuickMove
         if (isUseSplit)
         {
             int rem = src.UseTimes - 1;
-            src.MaxUseTimes = Math.Max(cfg.UseTimes, rem);
+            src.MaxUseTimes = Math.Max(baseMaxUses, rem);
             im.SetUseTimes(src, rem);
         }
         else
@@ -234,8 +242,6 @@ internal static class FurnitureQuickMove
 
         WeightHooks.SyncOwnerWeightCache(im, fromOwnerId);
         WeightHooks.SyncOwnerWeightCache(im, toOwnerId);
-        StackMergeHelper.NotifyItemUpdated(src);
-        StackMergeHelper.NotifyItemUpdated(newItem);
         im.SyncBothBags(fromOwnerId, toOwnerId);
         return true;
     }

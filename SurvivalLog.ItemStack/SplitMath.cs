@@ -35,7 +35,8 @@ public static class SplitMath
         int useTimes,
         int cfgUseTimes,
         bool allowMultiUseMerge,
-        int requestedQty)
+        int requestedQty,
+        int itemMaxUseTimes = 0)
     {
         if (requestedQty <= 0)
             return default;
@@ -54,9 +55,11 @@ public static class SplitMath
                 srcMaxUseTimes: 0);
         }
 
+        int baseMax = cfgUseTimes > 1 ? cfgUseTimes : 1;
+        bool isMultiUse = cfgUseTimes > 1 || itemMaxUseTimes > 1;
         if (allowMultiUseMerge
             && itemCount == 1
-            && cfgUseTimes > 1
+            && isMultiUse
             && useTimes > 1
             && requestedQty < useTimes)
         {
@@ -66,8 +69,8 @@ public static class SplitMath
                 isUseTimesSplit: true,
                 splitQty: requestedQty,
                 remaining: remaining,
-                newMaxUseTimes: Math.Max(cfgUseTimes, requestedQty),
-                srcMaxUseTimes: Math.Max(cfgUseTimes, remaining));
+                newMaxUseTimes: Math.Max(baseMax, requestedQty),
+                srcMaxUseTimes: Math.Max(baseMax, remaining));
         }
 
         return default;
