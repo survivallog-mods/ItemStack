@@ -54,6 +54,8 @@ internal static class Program
         TestDynamicMultiUseAndLegacyNormalize();
         TestAnimalStateMatchAndHusbandrySafety();
         TestConsumerMathSafety();
+        TestQuickMoveMath();
+        TestHotkeyBindingAndSettingsConflict();
 
         Console.WriteLine(_fail == 0
             ? $"ALL GREEN ({_pass} passed)"
@@ -606,5 +608,81 @@ internal static class Program
         CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: 10, useTimes: 0, maxUseTimes: 200), 200, "TradeMaxUses_ZeroUseTimes_KeptOriginal");
         CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: 1, useTimes: 1, maxUseTimes: 1), 1, "TradeMaxUses_SingleUseItem_Kept1");
         CheckEqual(ConsumerMath.NormalizeTradeMaxUseTimes(cfgUses: -1, useTimes: -1, maxUseTimes: 0), 0, "TradeMaxUses_InfiniteUse_Kept0");
+    }
+
+    private static void TestQuickMoveMath()
+    {
+        // 单份基准：常规配置表多次品 / 养殖大体型活体 x2 / 动态多次料理（乱炖）
+        CheckEqual(QuickMoveMath.ResolveUnitUses(cfgUseTimes: 15, itemMaxUseTimes: 45, isLiveAnimal: false, animalTraits: 0), 15, "UnitUses_RepairParts_15");
+        CheckEqual(QuickMoveMath.ResolveUnitUses(cfgUseTimes: 4, itemMaxUseTimes: 16, isLiveAnimal: true, animalTraits: AnimalStateMatch.TraitBigMask), 8, "UnitUses_BigLiveAnimal_8");
+        CheckEqual(QuickMoveMath.ResolveUnitUses(cfgUseTimes: 4, itemMaxUseTimes: 12, isLiveAnimal: true, animalTraits: 0), 4, "UnitUses_NormalLiveAnimal_4");
+        CheckEqual(QuickMoveMath.ResolveUnitUses(cfgUseTimes: 1, itemMaxUseTimes: 4, isLiveAnimal: false, animalTraits: 0), 4, "UnitUses_DynamicDish4_4");
+        CheckEqual(QuickMoveMath.ResolveUnitUses(cfgUseTimes: 1, itemMaxUseTimes: 1, isLiveAnimal: false, animalTraits: 0), 1, "UnitUses_Single_1");
+
+        // 45/45 维修零件（单份 15）→ 拆出 15/15，源堆剩 30/30
+        var p45 = QuickMoveMath.PlanMultiUseMove(itemUseTimes: 45, unitUses: 15);
+        Check(p45.ShouldSplit, "QuickMove_45Of15_ShouldSplit");
+        CheckEqual(p45.MoveUses, 15, "QuickMove_45Of15_Move15");
+        CheckEqual(p45.RemainingUses, 30, "QuickMove_45Of15_Rem30");
+        CheckEqual(p45.NewMaxUses, 15, "QuickMove_45Of15_NewMax15");
+        CheckEqual(p45.SrcMaxUses, 30, "QuickMove_45Of15_SrcMax30");
+
+        // 22/22 维修零件（单份 15）→ 拆出 15/15，源堆剩 7/15（SrcMaxUses 保持单份 15）
+        var p22 = QuickMoveMath.PlanMultiUseMove(itemUseTimes: 22, unitUses: 15);
+        Check(p22.ShouldSplit, "QuickMove_22Of15_ShouldSplit");
+        CheckEqual(p22.MoveUses, 15, "QuickMove_22Of15_Move15");
+        CheckEqual(p22.RemainingUses, 7, "QuickMove_22Of15_Rem7");
+        CheckEqual(p22.NewMaxUses, 15, "QuickMove_22Of15_NewMax15");
+        CheckEqual(p22.SrcMaxUses, 15, "QuickMove_22Of15_SrcMax15");
+
+        // 15/15 单份与 7/15 零头 → 不拆，整件移走
+        var p15 = QuickMoveMath.PlanMultiUseMove(itemUseTimes: 15, unitUses: 15);
+        Check(!p15.ShouldSplit, "QuickMove_15Of15_WholeMove");
+        var p7 = QuickMoveMath.PlanMultiUseMove(itemUseTimes: 7, unitUses: 15);
+        Check(!p7.ShouldSplit, "QuickMove_7Of15_WholeMove");
+
+        // 大体型活体 16/16（单只 8 次）→ 拆 8/8，剩 8/8
+        var pBig = QuickMoveMath.PlanMultiUseMove(itemUseTimes: 16, unitUses: 8);
+        Check(pBig.ShouldSplit && pBig.MoveUses == 8 && pBig.RemainingUses == 8 && pBig.NewMaxUses == 8 && pBig.SrcMaxUses == 8, "QuickMove_BigLive16Of8_Split8");
+
+        // 4/4 动态乱炖（unitUses=4）→ 不拆，整碗移走
+        var pDish = QuickMoveMath.PlanMultiUseMove(itemUseTimes: 4, unitUses: 4);
+        Check(!pDish.ShouldSplit, "QuickMove_DynamicDish4_WholeMove");
+    }
+
+    private static void TestHotkeyBindingAndSettingsConflict()
+    {
+        // 旧配置与常用单键/组合键规范化
+        var m2 = HotkeyBinding.Parse("Mouse2");
+        Check(m2.Valid && !m2.IsNone && m2.IsMiddleMouse && !m2.Ctrl && !m2.Alt && !m2.Shift && m2.Canonical == "Mouse2", "Hotkey_Mouse2");
+
+        var combo = HotkeyBinding.Parse(" shift + ctrl + k ");
+        Check(combo.Valid && combo.Ctrl && !combo.Alt && combo.Shift && combo.MainKeyName == "K" && combo.Canonical == "Ctrl+Shift+K", "Hotkey_OrderAndTrim");
+
+        var comboMouse = HotkeyBinding.Parse("alt+mouse2");
+        Check(comboMouse.Valid && comboMouse.Alt && comboMouse.IsMiddleMouse && comboMouse.Canonical == "Alt+Mouse2", "Hotkey_AltMouse2");
+
+        var side = HotkeyBinding.Parse("mouse4");
+        Check(side.Valid && !side.IsMiddleMouse && side.MainKeyName == "Mouse4" && side.Canonical == "Mouse4", "Hotkey_SideMouse4");
+
+        var none = HotkeyBinding.Parse("None");
+        Check(none.Valid && none.IsNone && none.Canonical == "None", "Hotkey_None");
+
+        // 禁止左键/右键（含组合）、Escape、纯修饰键、无效键
+        Check(!HotkeyBinding.Parse("Mouse0").Valid, "Hotkey_Reject_Mouse0");
+        Check(!HotkeyBinding.Parse("Ctrl+Mouse0").Valid, "Hotkey_Reject_CtrlMouse0");
+        Check(!HotkeyBinding.Parse("Mouse1").Valid, "Hotkey_Reject_Mouse1");
+        Check(!HotkeyBinding.Parse("Shift+Mouse1").Valid, "Hotkey_Reject_ShiftMouse1");
+        Check(!HotkeyBinding.Parse("Escape").Valid, "Hotkey_Reject_Escape");
+        Check(!HotkeyBinding.Parse("Ctrl+Shift").Valid, "Hotkey_Reject_ModifiersOnly");
+        Check(!HotkeyBinding.Parse("NotAKey").Valid, "Hotkey_Reject_Unknown");
+        CheckEqual(HotkeyBinding.NormalizeOrNone("Ctrl+Mouse1"), "None", "Hotkey_NormalizeInvalid_None");
+
+        // 冲突判定按规范串比较：shift+k 与 K 不冲突，shift+k 与 Shift+K 冲突且弹窗优先
+        Check(StackSettings.IsKeyConflict("shift + k", "Shift+K"), "Settings_Conflict_NormalizedCombo");
+        Check(!StackSettings.IsKeyConflict("Shift+K", "K"), "Settings_NoConflict_ComboVsSingle");
+        var stConflict = new StackSettings(splitOneKey: "shift + k", splitPopupKey: "Shift+K");
+        CheckEqual(stConflict.SplitPopupKey, "Shift+K", "Settings_PopupWins");
+        CheckEqual(stConflict.SplitOneKey, "None", "Settings_OneYieldsOnConflict");
     }
 }

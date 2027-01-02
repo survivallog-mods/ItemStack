@@ -88,8 +88,16 @@ internal static class FurnitureQuickMove
             }
 
             bool isCountSplit = src.ItemCount > 1;
-            bool isUseSplit = !isCountSplit && (cfg.UseTimes > 1 || src.MaxUseTimes > 1) && src.UseTimes > 1
-                && !src.IsInfiniteUse && cfg.CutProductId <= 0;
+            int unitUses = 1;
+            MultiUseQuickMovePlan usePlan = default;
+            bool isUseSplit = false;
+            if (!isCountSplit && (cfg.UseTimes > 1 || src.MaxUseTimes > 1) && src.UseTimes > 1
+                && !src.IsInfiniteUse && cfg.CutProductId <= 0)
+            {
+                unitUses = SplitService.ResolveQuickMoveUnitUses(cfg, src);
+                usePlan = QuickMoveMath.PlanMultiUseMove(src.UseTimes, unitUses);
+                isUseSplit = usePlan.ShouldSplit;
+            }
             if (!isCountSplit && !isUseSplit) return true;
 
             if (!__instance.TryGetTargetBagConfig(__2, out _, out float maxWeight, out bool checkBurden)) return true;
@@ -105,8 +113,9 @@ internal static class FurnitureQuickMove
             var spec = StackTableManager.ToSpec(cfg);
             var mode = StackEligibility.ClassifyInstance(in spec, src.UseTimes, src.MaxUseTimes, src.IsInfiniteUse, in s);
             var targetItems = StackMergeOps.SnapshotOwnerItems(__instance, __2);
+            int moveQty = isUseSplit ? usePlan.MoveUses : 1;
 
-            if (TryMergeOneIntoTarget(__instance, src, cfg, in spec, mode, isUseSplit, targetItems, checkBurden, remW, nowHours, in s))
+            if (TryMergeUnitIntoTarget(__instance, src, cfg, in spec, mode, isUseSplit, moveQty, requireFull: true, targetItems, checkBurden, remW, nowHours, in s))
             {
                 WeightHooks.SyncOwnerWeightCache(__instance, __1);
                 WeightHooks.SyncOwnerWeightCache(__instance, __2);
@@ -114,21 +123,30 @@ internal static class FurnitureQuickMove
                 return false;
             }
 
+            bool burdenOk = true;
             if (checkBurden)
             {
-                int newWeight = ItemWeightRules.GetActualWeight(cfg, 1, isUseSplit ? 1 : src.UseTimes, src.InstanceWeight);
-                if (newWeight > remW) return true;
+                int newWeight = ItemWeightRules.GetActualWeight(cfg, 1, isUseSplit ? moveQty : src.UseTimes, src.InstanceWeight);
+                burdenOk = newWeight <= remW;
             }
 
-            if (!__instance.TryFindStackSplitPos(__2, cfg, out Vector2Int emptyPos))
+            if (burdenOk && __instance.TryFindStackSplitPos(__2, cfg, out Vector2Int emptyPos))
             {
-                SplitService.PopBagNoSpace();
+                if (CreateUnitInTarget(__instance, src, cfg, __1, __2, emptyPos, isUseSplit, in usePlan))
+                    return false;
+                return true;
+            }
+
+            if (isUseSplit && TryMergeUnitIntoTarget(__instance, src, cfg, in spec, mode, isUseSplit: true, moveQty, requireFull: false, targetItems, checkBurden, remW, nowHours, in s))
+            {
+                WeightHooks.SyncOwnerWeightCache(__instance, __1);
+                WeightHooks.SyncOwnerWeightCache(__instance, __2);
+                __instance.SyncBothBags(__1, __2);
                 return false;
             }
 
-            if (!CreateSingleUnitInTarget(__instance, src, cfg, __1, __2, emptyPos, isUseSplit))
-                return true;
-
+            if (!burdenOk) return true;
+            SplitService.PopBagNoSpace();
             return false;
         }
         catch (Exception e)
@@ -138,8 +156,9 @@ internal static class FurnitureQuickMove
         }
     }
 
-    private static bool TryMergeOneIntoTarget(
+    private static bool TryMergeUnitIntoTarget(
         ItemManager im, ItemData src, Config_Item cfg, in ItemSpec spec, StackMode mode, bool isUseSplit,
+        int wantQty, bool requireFull,
         List<ItemData> targetItems, bool checkBurden, float remW, float nowHours, in StackSettings s)
     {
         for (int i = 0; i < targetItems.Count; i++)
@@ -154,11 +173,15 @@ internal static class FurnitureQuickMove
                     ? StackEligibility.ComputeInstanceUseTimesMergeCap(
                         in spec, StackEligibility.EffectiveUnitUses(cfg.UseTimes, src.UseTimes, src.MaxUseTimes), in s)
                     : ItemValueDisplayHelper.GetEffectiveMaxUseTimes(dst, cfg);
-                if (dst.UseTimes >= cap) continue;
+                int space = cap - dst.UseTimes;
+                if (space <= 0) continue;
                 if (!StackMergeHelper.CanMergeInstances(src, dst, cfg, in s, nowHours, isManualDrag: false)) continue;
-                if (checkBurden && StackMergeOps.ClampByWeight(cfg, dst, true, 1, remW) <= 0) continue;
 
-                StackMergeOps.TransferUseTimes(im, src, dst, cfg, 1, nowHours, s.PerishableLifeRule, s.AnimalLifeRule);
+                int xfer = Math.Min(wantQty, space);
+                if (checkBurden) xfer = StackMergeOps.ClampByWeight(cfg, dst, true, xfer, remW);
+                if (xfer <= 0 || (requireFull && xfer < wantQty)) continue;
+
+                StackMergeOps.TransferUseTimes(im, src, dst, cfg, xfer, nowHours, s.PerishableLifeRule, s.AnimalLifeRule);
                 return true;
             }
 
@@ -176,13 +199,13 @@ internal static class FurnitureQuickMove
         return false;
     }
 
-    private static bool CreateSingleUnitInTarget(
-        ItemManager im, ItemData src, Config_Item cfg, long fromOwnerId, long toOwnerId, Vector2Int emptyPos, bool isUseSplit)
+    private static bool CreateUnitInTarget(
+        ItemManager im, ItemData src, Config_Item cfg, long fromOwnerId, long toOwnerId,
+        Vector2Int emptyPos, bool isUseSplit, in MultiUseQuickMovePlan usePlan)
     {
-        int baseMaxUses = Math.Max(cfg.UseTimes, 1);
-        int addUseTimes = isUseSplit ? 1 : src.UseTimes;
-        int addMaxUseTimes = isUseSplit ? baseMaxUses : src.MaxUseTimes;
-        bool addNoPackage = isUseSplit ? true : src.NoPackage;
+        int addUseTimes = isUseSplit ? usePlan.MoveUses : src.UseTimes;
+        int addMaxUseTimes = isUseSplit ? usePlan.NewMaxUses : src.MaxUseTimes;
+        bool addNoPackage = src.NoPackage;
         int origLife = src.OriginalTimeLeft;
 
         ItemData newItem;
@@ -231,9 +254,8 @@ internal static class FurnitureQuickMove
 
         if (isUseSplit)
         {
-            int rem = src.UseTimes - 1;
-            src.MaxUseTimes = Math.Max(baseMaxUses, rem);
-            im.SetUseTimes(src, rem);
+            src.MaxUseTimes = usePlan.SrcMaxUses;
+            im.SetUseTimes(src, usePlan.RemainingUses);
         }
         else
         {

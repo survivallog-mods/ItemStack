@@ -39,10 +39,11 @@ internal static class SplitService
             if (cfg == null)
                 return false;
 
+            int effectiveCfgUses = ResolveSplitUnitUses(cfg, src);
             var plan = SplitMath.TryPlan(
                 src.ItemCount,
                 src.UseTimes,
-                cfg.UseTimes,
+                effectiveCfgUses,
                 s.AllowMultiUseMerge,
                 requestedQty,
                 src.MaxUseTimes);
@@ -145,6 +146,22 @@ internal static class SplitService
         }
     }
 
+    internal static int ResolveQuickMoveUnitUses(Config_Item cfg, ItemData src)
+    {
+        if (cfg == null) return 1;
+        bool isLive = cfg.UseTimes > 1 && StackTableManager.Cm()?.FindHusbandryByLiveItem(cfg.ID) != null;
+        int traits = isLive && src != null ? HusbandryRules.UnpackTraits(src.AnimalState) : 0;
+        return QuickMoveMath.ResolveUnitUses(cfg.UseTimes, src?.MaxUseTimes ?? 0, isLive, traits);
+    }
+
+    internal static int ResolveSplitUnitUses(Config_Item cfg, ItemData src)
+    {
+        if (cfg == null || cfg.UseTimes <= 1) return cfg?.UseTimes ?? 1;
+        bool isLive = StackTableManager.Cm()?.FindHusbandryByLiveItem(cfg.ID) != null;
+        int traits = isLive && src != null ? HusbandryRules.UnpackTraits(src.AnimalState) : 0;
+        return isLive ? AnimalStateMatch.ComputeLiveUnitUses(cfg.UseTimes, traits) : cfg.UseTimes;
+    }
+
     internal static Dictionary<int, int> BuildMultiUseDefaultsMap()
     {
         var map = new Dictionary<int, int>();
@@ -216,6 +233,7 @@ internal static class SplitService
             if (s.AllowMultiUseMerge && src.ItemCount == 1 && src.UseTimes > 1
                 && !src.IsInfiniteUse && IsUseTimesSplittable(cfg, src))
             {
+                int singleUses = ResolveSplitUnitUses(cfg, src);
                 return JsonSerializer.Serialize(new
                 {
                     itemId = src.InstanceId,
@@ -224,7 +242,7 @@ internal static class SplitService
                     isUseTimes = true,
                     total = src.UseTimes,
                     unit = "次",
-                    singleUses = cfg.UseTimes > 1 ? cfg.UseTimes : 1
+                    singleUses = singleUses > 1 ? singleUses : 1
                 });
             }
             return null;

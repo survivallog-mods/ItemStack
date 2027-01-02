@@ -29,7 +29,9 @@
 | `WeightHooks` | `ItemWeightRules.GetActualWeight(4)` | Prefix | 多次品线性算重 + 全量应用 `WeightRatio` |
 | `WeightHooks` | `ItemManager.UpdateOwnerBagWeight(4)`、`RemoveItemFromOwnerCache(3)`、`DetachItemFromOwnerCaches(2)`、`StartBattle(1)` | Prefix/Postfix/Finalizer | 精确同步 `BagComponent` / `BagStateComponent` 负重缓存，消除增量路径漂移 |
 | `StackMergeHooks` | `ItemManager.TryAddItemToBag(20)`、`FindStackableItem(7)`、`TryQuickMoveItem(5)`、`ExecuteMoveBag(6)` | Prefix/Finalizer | 接管拾取/入包/快捷转移/整包转移合堆，按 `CanMergeProps`（含动物/蛋性状与状态一致判定）与 `ShelfLifeMath` 合并并按 `GetActualWeight` 计转移预算 |
-| `FurnitureQuickMove` | `ItemManager.OnQuickMoveItem(3)` | Prefix | 功能家具食槽/加工槽右键往里放或往出取时均按 1 个或 1 次单步转移（不影响普通储物箱整堆转移、材料架返回与批量放入） |
+| `FurnitureQuickMove` | `ItemManager.OnQuickMoveItem(3)` | Prefix | 10 类功能家具右键放入/取出单次品移 1 个、多次品移 1 整份（零头整件移走，烹饪/压制调味保持原版移 1 次，普通储物箱/无人机站/垃圾桶仍整堆转移） |
+| `TradeQuickMove` | `Reducer_Web_TradeUI.ClickItemCore(4)` / `RA_Reset(2)` / `BackToRoster(1)` / `RA_Close(2)` / `RA_ClearUI(2)` | Prefix/Postfix/Finalizer | 无人机交易界面右键单次移 1 个或 1 整份（连点自动叠在货舱同一格，取消/重置/关闭自动回收临时拆件） |
+| `AidDepotQuickMove` | `AidPlatformManager.TryDepotList(2)` | Prefix/Finalizer | 求援站右键单次上架 1 个或 1 整份（上架失败无损合回源堆） |
 | `StackDragSortHooks` | `ItemManager.FindMergeTarget(3)`、`TryMergeIntoOwner(2)`、`ExecuteSmartDrop(1)`、`ExecuteSwap(2)`、`MergeStacksForHub(1)` | Prefix/Finalizer | 拖拽合并 `CountStack` 与超额 `UseTimesMerge`、无人机中控台逻辑整理 |
 | `StackDragSortHooks` | 9 处整理：`Reducer_Web_BackpackUI.Trigger_RA_Sort(1)`、`Cooking.Trigger_RA_SortBag(1)`、`ToolTable/Compressor/Shredder/DroneHub/GreenhouseBuild/HusbandryUpgrade/TradeUI.Trigger_RA_Sort(1)` | Prefix | 在 Redux 消费快照排格前于逻辑层完成合堆并 `SyncSingleBag`（交易页排除已放入无人机的 `GiveJson` 物品并刷新交易视图） |
 | `ConsumerSafetyHooks` | `ItemManager.TryPreSplitForCooking(2)`、`WouldSplitForCooking(1)`、`UndoSplit(2)`、`ExecuteSmartDrop(1)`、`CookingQuickMoveCore(4)`、`Furniture.SettleCookingResult(2)`、`SettleHotPotResult(1)` | Prefix/Postfix/Finalizer | 堆叠食材上灶自动预拆 1 件与退回撤销，附旧档上灶堆叠结算兜底 |
@@ -52,13 +54,17 @@
 | `ShelfLifeMath.cs` | 4 种易腐品保质期策略与 `TimeScale` 归一化重算数学核心（纯 C#） |
 | `WeightMath.cs` | 多次品线性算重与 `WeightRatio` 放缩纯算法（纯 C#） |
 | `SplitMath.cs` | 拆数量 / 拆次数合法性与双方 `MaxUseTimes` 规划纯算法（纯 C#） |
+| `QuickMoveMath.cs` | 多次品单份次数解析与整份右键移动规划纯算法（纯 C#） |
+| `HotkeyBinding.cs` | 组合键规范化、合法性校验（禁左/右键）与冲突判定纯算法（纯 C#） |
 | `AnimalStateMatch.cs` | 动物/蛋按性状/生病/成长/品种归并键、整只满次与入笼扣减规划纯算法（纯 C#） |
 | `StackTableManager.cs` | `Config_Item.StackLimit` 刷写、原值缓存、还原与 `StartBattle`/`AddItem` 钩子 |
 | `WeightHooks.cs` | `GetActualWeight` 接管、`BagComponent`/`BagStateComponent` 负重同步与热更全容器刷新 |
 | `StackMergeHelper.cs` | 保护容器判定、属性兼容校验 `CanMergeProps`、动物状态比对、保质期写回、逻辑层全容器整理 `ConsolidateOwner` |
 | `StackMergeOps.cs` | 数量/次数转移原语、负重预算二分裁剪、跨容器门控与光标命中工具 |
 | `StackMergeHooks.cs` | 入包 `TryAddItemToBag`、`FindStackableItem`、快捷转移 `TryQuickMoveItem`、整包转移 `ExecuteMoveBag` 补丁 |
-| `FurnitureQuickMove.cs` | 功能家具右键移入单次移 1 个/1 次（食槽/加工槽，自动同步容器 `TimeScale`） |
+| `FurnitureQuickMove.cs` | 10 类功能家具右键移 1 个/1 整份（自动同步容器 `TimeScale` 与包装） |
+| `TradeQuickMove.cs` | 无人机交易界面右键按 1 个/1 整份移物、货舱同类自动合堆与取消回收 |
+| `AidDepotQuickMove.cs` | 求援站右键按 1 个/1 整份上架与共用单份拆堆工具 |
 | `StackDragSortHooks.cs` | 拖拽合并 `FindMergeTarget`/`TryMergeIntoOwner`/`ExecuteSmartDrop`/`ExecuteSwap`、中控台与 8 处整理补丁 |
 | `ConsumerSafetyHooks.cs` | 烹饪/火锅、调酒、压缩机、酿酒返瓶、永久道具防误扣 5 处消费安全补丁并安装交易定价原生钩子 |
 | `TradeValueNativeHook.cs` | 以 `INativeDetour` 原生挂钩 `TradeValueUses.Effective(4)`，规避 `Nullable<float>` 按值传参崩溃并修复合并多次品交易折价 |
@@ -88,8 +94,8 @@
 | `Advanced.PerishableLifeRule` | `加权平均` | `加权平均` / `取最短` / `取最长` / `相差1天内合并` | 易腐品合并后的保质期策略（仅在 `AllowPerishableStack = true` 时于面板显示） |
 | `Advanced.AllowAnimalStateMerge` | `false` | `true` / `false` | 允许合并不同寿命/血统但性状与状态一致的养殖动物与蛋（仍受易腐品与多次使用物品开关制约） |
 | `Advanced.AnimalLifeRule` | `加权平均` | `加权平均` / `取最短` / `取最长` | 养殖动物合并后的养殖寿命天数计算策略（仅在 `AllowAnimalStateMerge = true` 时于面板显示） |
-| `Split.SplitOneKey` | `Mouse2` | `Mouse2` / `J` / `K` / `U` / `I` / `O` / `P` / `Y` / `None` | 点一次拆 1 个/次的快捷键（与弹窗键重复且非 `None` 时自动退让为 `None`） |
-| `Split.SplitPopupKey` | `K` | `K` / `Mouse2` / `J` / `U` / `I` / `O` / `P` / `Y` / `None` | 弹出拆分数量选择框的快捷键（冲突时弹窗优先） |
+| `Split.SplitOneKey` | `Mouse2` | 任意合法单键 / 组合键 / `Mouse2`–`Mouse4` / `None` | 点一次拆 1 个/次的快捷键（支持 ModCenter `hotkey` 录制控件；与弹窗键重复时自动退让为 `None`） |
+| `Split.SplitPopupKey` | `K` | 任意合法单键 / 组合键 / `Mouse2`–`Mouse4` / `None` | 弹出拆分数量选择框的快捷键（支持 ModCenter `hotkey` 录制控件；冲突时弹窗优先；多次品弹窗标题显示折合份数） |
 
 ## 5. 硬边界与已知限制
 

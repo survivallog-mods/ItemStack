@@ -339,7 +339,7 @@ internal static class StackMergeHooks
         {
             var s = ItemStackConfig.Snapshot();
             if (!s.Enabled || __1 == __2) return true;
-            if (StackMergeHelper.IsProtectedContainer(__instance, __1)
+            if (StackMergeHelper.IsProtectedSource(__instance, __1)
                 || StackMergeHelper.IsProtectedContainer(__instance, __2))
                 return true;
 

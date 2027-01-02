@@ -12,7 +12,7 @@ public sealed class ItemStackPlugin : BasePlugin
 {
     public const string Guid = "com.local.survivallog.itemstack";
     public const string Name = "ItemStack";
-    public const string Version = "1.0.3";
+    public const string Version = "1.0.4";
 
     internal static new ManualLogSource Log;
     internal static Harmony HarmonyInstance;
@@ -28,6 +28,8 @@ public sealed class ItemStackPlugin : BasePlugin
         WeightHooks.Install(HarmonyInstance);
         StackMergeHooks.Install(HarmonyInstance);
         FurnitureQuickMove.Install(HarmonyInstance);
+        TradeQuickMove.Install(HarmonyInstance);
+        AidDepotQuickMove.Install(HarmonyInstance);
         StackDragSortHooks.Install(HarmonyInstance);
         ConsumerSafetyHooks.Install(HarmonyInstance);
         CompressorAndTrapHooks.Install(HarmonyInstance);

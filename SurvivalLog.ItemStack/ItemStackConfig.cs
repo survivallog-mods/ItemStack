@@ -25,6 +25,7 @@ internal static class ItemStackConfig
     private const string LifeRuleWithin1Day = "相差1天内合并";
 
     private static string _warnedConflictKey;
+    private static string _warnedInvalidKey;
 
     internal static void Bind(ConfigFile config)
     {
@@ -101,17 +102,13 @@ internal static class ItemStackConfig
             "Split",
             "SplitOneKey",
             "Mouse2",
-            new ConfigDescription(
-                "点一次拆 1 个/次的快捷键（与 SplitPopupKey 重复且非 None 时自动退让为 None）。",
-                new AcceptableValueList<string>("Mouse2", "J", "K", "U", "I", "O", "P", "Y", "None")));
+            "点一次拆 1 个/次的快捷键（支持键盘单键、Ctrl/Alt/Shift 组合键及鼠标中键/侧键 Mouse2/Mouse3/Mouse4；与弹窗键相同时自动退让为 None）。");
 
         SplitPopupKey = config.Bind(
             "Split",
             "SplitPopupKey",
             "K",
-            new ConfigDescription(
-                "弹出拆分数量选择框的快捷键（与 SplitOneKey 冲突时弹窗优先）。",
-                new AcceptableValueList<string>("K", "Mouse2", "J", "U", "I", "O", "P", "Y", "None")));
+            "弹出拆分数量选择框的快捷键（支持键盘单键、Ctrl/Alt/Shift 组合键及鼠标中键/侧键 Mouse2/Mouse3/Mouse4；与拆 1 键冲突时弹窗优先）。");
     }
 
     internal static StackSettings Snapshot()
@@ -121,13 +118,16 @@ internal static class ItemStackConfig
 
         var rawOne = SplitOneKey.Value;
         var rawPopup = SplitPopupKey.Value;
+        WarnIfInvalidHotkey(rawOne, "SplitOneKey");
+        WarnIfInvalidHotkey(rawPopup, "SplitPopupKey");
         if (StackSettings.IsKeyConflict(rawOne, rawPopup))
         {
-            var prev = Interlocked.Exchange(ref _warnedConflictKey, rawPopup);
-            if (!string.Equals(prev, rawPopup, StringComparison.OrdinalIgnoreCase))
+            var normPopup = HotkeyBinding.NormalizeOrNone(rawPopup);
+            var prev = Interlocked.Exchange(ref _warnedConflictKey, normPopup);
+            if (!string.Equals(prev, normPopup, StringComparison.OrdinalIgnoreCase))
             {
                 ItemStackPlugin.Log?.LogWarning(
-                    $"[ItemStack] 快捷键冲突：SplitOneKey 与 SplitPopupKey 均为 {rawPopup}，弹窗优先，SplitOneKey 已退让为 None");
+                    $"[ItemStack] 快捷键冲突：SplitOneKey 与 SplitPopupKey 均为 {normPopup}，弹窗优先，SplitOneKey 已退让为 None");
             }
         }
         else
@@ -174,5 +174,17 @@ internal static class ItemStackConfig
                 ? parsed
                 : SurvivalLog.ItemStack.AnimalLifeRule.WeightedAverage
         };
+    }
+
+    private static void WarnIfInvalidHotkey(string raw, string name)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        var parsed = HotkeyBinding.Parse(raw);
+        if (parsed.Valid) return;
+        string sig = name + ":" + raw;
+        if (!string.Equals(Interlocked.Exchange(ref _warnedInvalidKey, sig), sig, StringComparison.Ordinal))
+        {
+            ItemStackPlugin.Log?.LogWarning($"[ItemStack] {name} 配置 '{raw}' 不受支持（不支持左/右键或非法键名），已回退为 None");
+        }
     }
 }

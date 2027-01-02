@@ -55,15 +55,16 @@ public readonly struct StackSettings
         PerishableLifeRule = perishableLifeRule;
         AllowAnimalStateMerge = allowAnimalStateMerge;
         AnimalLifeRule = animalLifeRule;
-        SplitPopupKey = string.IsNullOrEmpty(splitPopupKey) ? "None" : splitPopupKey;
-        var rawOne = string.IsNullOrEmpty(splitOneKey) ? "None" : splitOneKey;
+        SplitPopupKey = HotkeyBinding.NormalizeOrNone(splitPopupKey);
+        var rawOne = HotkeyBinding.NormalizeOrNone(splitOneKey);
         SplitOneKey = IsKeyConflict(rawOne, SplitPopupKey) ? "None" : rawOne;
     }
 
     public static bool IsKeyConflict(string splitOneKey, string splitPopupKey)
     {
-        return !string.IsNullOrEmpty(splitOneKey)
-            && !string.Equals(splitOneKey, "None", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(splitOneKey, splitPopupKey, StringComparison.OrdinalIgnoreCase);
+        var normOne = HotkeyBinding.NormalizeOrNone(splitOneKey);
+        var normPopup = HotkeyBinding.NormalizeOrNone(splitPopupKey);
+        return !string.Equals(normOne, "None", StringComparison.Ordinal)
+            && string.Equals(normOne, normPopup, StringComparison.Ordinal);
     }
 }

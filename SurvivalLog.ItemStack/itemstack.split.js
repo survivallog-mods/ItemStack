@@ -14,8 +14,7 @@
     var cfg = {
         enabled: true,
         allowMultiUse: false,
-        splitOneIsMiddle: true,
-        splitPopupIsMiddle: false,
+        suppressMiddleScroll: true,
         multiUseDefaults: {}
     };
 
@@ -351,7 +350,7 @@
 
     function requestModal(p, target) {
         if (!p || !target) return false;
-        if (target.info) return openModalFor(p, target.info);
+        if (target.info && !target.info.isUseTimes) return openModalFor(p, target.info);
         enqueue({ op: 'modalInfo', itemId: target.itemId });
         return true;
     }
@@ -374,8 +373,7 @@
 
     function onDocMouseDown(e) {
         if (e.button !== 1) return;
-        if (!cfg.enabled || isModalOpen()) return;
-        if (!cfg.splitOneIsMiddle && !cfg.splitPopupIsMiddle) return;
+        if (!cfg.enabled || isModalOpen() || !cfg.suppressMiddleScroll) return;
 
         var p = findActivePage();
         if (!p || isBusy(p)) return;
@@ -383,27 +381,14 @@
         var el = e.target && e.target.closest ? e.target.closest('.item') : null;
         if (!isBagItemEl(p, el)) return;
         hoverEl = el;
-
-        var target = resolveTarget(p, el);
-        if (!target) return;
-
         e.preventDefault();
-        e.stopPropagation();
-
-        if (cfg.splitPopupIsMiddle) {
-            requestModal(p, target);
-        } else if (cfg.splitOneIsMiddle) {
-            enqueue({ op: 'split', itemId: target.itemId, qty: 1 });
-        }
     }
 
     function onDocAuxClick(e) {
-        if (e.button !== 1 || !cfg.enabled || isModalOpen() || !boundPage) return;
-        if (!cfg.splitOneIsMiddle && !cfg.splitPopupIsMiddle) return;
+        if (e.button !== 1 || !cfg.enabled || isModalOpen() || !boundPage || !cfg.suppressMiddleScroll) return;
         var el = e.target && e.target.closest ? e.target.closest('.item') : null;
         if (!isBagItemEl(boundPage, el)) return;
         e.preventDefault();
-        e.stopPropagation();
     }
 
     function unbind() {
@@ -475,8 +460,7 @@
                 if (!obj || typeof obj !== 'object') return;
                 cfg.enabled = !!obj.enabled;
                 cfg.allowMultiUse = !!obj.allowMultiUse;
-                cfg.splitOneIsMiddle = !!obj.splitOneIsMiddle;
-                cfg.splitPopupIsMiddle = !!obj.splitPopupIsMiddle;
+                cfg.suppressMiddleScroll = !!obj.suppressMiddleScroll;
                 if (obj.multiUseDefaults && typeof obj.multiUseDefaults === 'object') {
                     cfg.multiUseDefaults = obj.multiUseDefaults;
                 }

@@ -307,28 +307,29 @@ internal static class SplitUiBridge
 
     private static void PollHotKeys(Vuplex.WebView.IWebView web, in StackSettings s)
     {
-        KeyCode popupKey = ParseKeyboardKey(s.SplitPopupKey);
-        if (popupKey != KeyCode.None && Input.GetKeyDown(popupKey))
+        bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+
+        if (IsBindingTriggered(s.SplitPopupKey, ctrl, alt, shift))
         {
             Exec(web, "window.__ITEMSTACK__&&__ITEMSTACK__.openModal()");
             _nextPollTime = 0f;
             return;
         }
-        KeyCode oneKey = ParseKeyboardKey(s.SplitOneKey);
-        if (oneKey != KeyCode.None && Input.GetKeyDown(oneKey))
+        if (IsBindingTriggered(s.SplitOneKey, ctrl, alt, shift))
         {
             Exec(web, "window.__ITEMSTACK__&&__ITEMSTACK__.triggerSplitOne()");
             _nextPollTime = 0f;
         }
     }
 
-    private static KeyCode ParseKeyboardKey(string raw)
+    private static bool IsBindingTriggered(string raw, bool ctrl, bool alt, bool shift)
     {
-        if (string.IsNullOrEmpty(raw)
-            || string.Equals(raw, "None", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(raw, "Mouse2", StringComparison.OrdinalIgnoreCase))
-            return KeyCode.None;
-        return Enum.TryParse<KeyCode>(raw, ignoreCase: true, out var kc) ? kc : KeyCode.None;
+        var b = HotkeyBinding.Parse(raw);
+        if (!b.Valid || b.IsNone) return false;
+        if (b.Ctrl != ctrl || b.Alt != alt || b.Shift != shift) return false;
+        return Enum.TryParse<KeyCode>(b.MainKeyName, false, out var kc) && kc != KeyCode.None && Input.GetKeyDown(kc);
     }
 
     private static bool IsGameTextInputActive(WebUILayer layer)
@@ -374,14 +375,14 @@ internal static class SplitUiBridge
         var defaults = SplitService.BuildMultiUseDefaultsMap();
         if (defaults.Count > 0) _multiUseMapReady = true;
 
-        bool splitOneMid = string.Equals(s.SplitOneKey, "Mouse2", StringComparison.OrdinalIgnoreCase);
-        bool splitPopupMid = string.Equals(s.SplitPopupKey, "Mouse2", StringComparison.OrdinalIgnoreCase);
+        var oneBind = HotkeyBinding.Parse(s.SplitOneKey);
+        var popupBind = HotkeyBinding.Parse(s.SplitPopupKey);
+        bool suppressMid = oneBind.IsMiddleMouse || popupBind.IsMiddleMouse;
 
         var sb = new StringBuilder(256 + defaults.Count * 10);
         sb.Append("{\"enabled\":").Append(s.Enabled ? "true" : "false")
           .Append(",\"allowMultiUse\":").Append(s.AllowMultiUseMerge ? "true" : "false")
-          .Append(",\"splitOneIsMiddle\":").Append(splitOneMid ? "true" : "false")
-          .Append(",\"splitPopupIsMiddle\":").Append(splitPopupMid ? "true" : "false")
+          .Append(",\"suppressMiddleScroll\":").Append(suppressMid ? "true" : "false")
           .Append(",\"multiUseDefaults\":{");
         bool first = true;
         foreach (var kv in defaults)

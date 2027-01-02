@@ -93,7 +93,15 @@
         head.className = 'is-head';
         var title = p.doc.createElement('div');
         title.className = 'is-title';
-        title.textContent = '拆分：' + info.name + ' (当前 ' + info.total + ' ' + info.unit + ')';
+        var titleDetail = '当前 ' + info.total + ' ' + info.unit;
+        if (info.isUseTimes && info.singleUses > 1 && info.total > info.singleUses) {
+            var fullPacks = Math.floor(info.total / info.singleUses);
+            var remUses = info.total % info.singleUses;
+            titleDetail += remUses > 0
+                ? ' · ' + fullPacks + ' 整份 + ' + remUses + ' 次'
+                : ' · ' + fullPacks + ' 整份';
+        }
+        title.textContent = '拆分：' + info.name + ' (' + titleDetail + ')';
         var closeBtn = p.doc.createElement('button');
         closeBtn.type = 'button';
         closeBtn.className = 'is-close';

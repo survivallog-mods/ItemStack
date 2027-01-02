@@ -128,6 +128,12 @@ internal static class StackMergeHelper
         return IsProtectedOwner(im, ownerId) || IsTradeUiActive();
     }
 
+    internal static bool IsProtectedSource(ItemManager im, long ownerId)
+    {
+        if (ownerId <= 0 || im == null) return true;
+        return ItemManager.IsSyntheticBagOwner(ownerId) || IsTradeUiActive();
+    }
+
     internal static ShelfLifeSample SampleOf(ItemData item)
     {
         return new ShelfLifeSample(item.StartTime, item.TimeLeft, item.TimeLeftFrac, item.TimeScale, item.OriginalTimeLeft);

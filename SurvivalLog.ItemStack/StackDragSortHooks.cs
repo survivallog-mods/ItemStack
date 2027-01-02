@@ -197,7 +197,7 @@ internal static class StackDragSortHooks
             if (!s.Enabled || StackMergeHelper.IsProtectedContainer(__instance, __1)) return true;
 
             if (__instance.Cache == null || !__instance.Cache.TryGetValue(__0, out var src) || src == null) return true;
-            if (StackMergeHelper.IsProtectedContainer(__instance, src.OwnerId)) return true;
+            if (StackMergeHelper.IsProtectedSource(__instance, src.OwnerId)) return true;
 
             var cfg = StackTableManager.Cm()?.Get_Config_Item(src.ItemConfigId);
             if (cfg == null) return true;
@@ -253,7 +253,7 @@ internal static class StackDragSortHooks
                 return true;
 
             long fromOwnerId = src.OwnerId, toOwnerId = __0.ToOwnerId;
-            if (StackMergeHelper.IsProtectedContainer(__instance, fromOwnerId)
+            if (StackMergeHelper.IsProtectedSource(__instance, fromOwnerId)
                 || StackMergeHelper.IsProtectedContainer(__instance, toOwnerId))
                 return true;
 
@@ -328,7 +328,7 @@ internal static class StackDragSortHooks
             if (src.ItemConfigId != dst.ItemConfigId) return true;
 
             long fromOwnerId = src.OwnerId, toOwnerId = dst.OwnerId;
-            if (StackMergeHelper.IsProtectedContainer(__instance, fromOwnerId)
+            if (StackMergeHelper.IsProtectedSource(__instance, fromOwnerId)
                 || StackMergeHelper.IsProtectedContainer(__instance, toOwnerId))
                 return true;
 

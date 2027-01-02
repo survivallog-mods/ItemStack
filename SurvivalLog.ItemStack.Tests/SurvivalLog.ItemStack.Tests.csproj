@@ -21,6 +21,8 @@
     <Compile Include="../SurvivalLog.ItemStack/SplitMath.cs" />
     <Compile Include="../SurvivalLog.ItemStack/AnimalStateMatch.cs" />
     <Compile Include="../SurvivalLog.ItemStack/ConsumerMath.cs" />
+    <Compile Include="../SurvivalLog.ItemStack/QuickMoveMath.cs" />
+    <Compile Include="../SurvivalLog.ItemStack/HotkeyBinding.cs" />
   </ItemGroup>
 
 </Project>
